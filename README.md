@@ -133,6 +133,11 @@ attempts and prevents automatic reconnects across daemon restarts.
 Choose **Reconnect** to resume or hold sync and scan again if the address
 changed. **Forget** removes only this app’s preference for the selected controller.
 
+If you plug in a data cable while playing wirelessly, the daemon
+[switches to USB](crates/ns2pro-daemon#switching-between-bluetooth-and-usb)
+when it receives valid input. Charging alone leaves Bluetooth active.
+Unplug the data cable to resume the previous Bluetooth session.
+
 Use Tab and Shift+Tab to move between controls, arrows to select a controller,
 and Space or Enter to activate a button. Hold Alt to show keyboard shortcuts.
 

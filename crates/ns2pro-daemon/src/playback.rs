@@ -10,12 +10,21 @@ use ns2pro_dbus::{Availability, Device, ServiceError, Snapshot, Source, Transpor
 
 const STEP: Duration = Duration::from_millis(250);
 
+// A hotplug probe owns a private session until a decoded USB report can
+// replace wireless input. Only Playback::controller may publish to games.
+struct Usb {
+    id: u64,
+    session: Session,
+    probe: Option<Controller>,
+    resume: Option<u64>,
+}
+
 pub struct Playback {
     pub current: Snapshot,
     pub bluetooth: crate::bluetooth::Discovery,
     pub(crate) gamepad: Gamepad,
     pub(crate) controller: Controller,
-    usb: Option<(u64, Session)>,
+    usb: Option<Usb>,
     pending: VecDeque<Snapshot>,
     updates: Sender<Snapshot>,
     ticks: Sender<(Instant, u64)>,
@@ -70,22 +79,21 @@ impl Playback {
             return;
         }
         self.current.devices = devices;
-        if let Some((id, session)) = self.usb.clone() {
+        if let Some((id, session)) = self.usb_request() {
             if !self.current.devices.iter().any(|d| d.id == id) {
                 self.usb_failed(&session, usb::Error::Removed);
-                // A rapid unplug/replug can replace the HID instance within
-                // one scan. Publish the neutral state before the new attempt.
-                if let Some(id) = attached {
-                    let _ = self.connect(id);
+                // The same scan may contain a replacement HID instance.
+                if attached.is_none() {
+                    return;
                 }
-                return;
             }
         }
         if no_usb {
             self.current.usb = Availability::Unavailable;
         }
         if let Some(id) = attached {
-            if !self.current.discovering && self.connect(id).is_ok() {
+            if self.usb.is_none() && !self.stopping() {
+                self.start_usb(id);
                 return;
             }
         }
@@ -116,19 +124,62 @@ impl Playback {
         {
             return Err(ServiceError::UnknownDevice("expired device handle".into()));
         }
-        self.usb = Some((id, self.controller.begin(ns2pro_core::Transport::Usb)));
-        self.current.usb = Availability::Unavailable;
-        self.current.update_controller(&self.controller, Some(id));
-        self.notify();
+        self.start_usb(id);
         Ok(())
     }
 
+    fn start_usb(&mut self, id: u64) {
+        let mut probe =
+            (self.current.discovering || self.current.active.is_some()).then(Controller::default);
+        let session = probe
+            .as_mut()
+            .unwrap_or(&mut self.controller)
+            .begin(ns2pro_core::Transport::Usb);
+        if probe.is_none() {
+            self.current.update_controller(&self.controller, Some(id));
+        }
+        self.usb = Some(Usb {
+            id,
+            session,
+            probe,
+            resume: None,
+        });
+        self.current.usb = Availability::Unavailable;
+        self.notify();
+    }
+
     pub fn usb_request(&self) -> Option<(u64, Session)> {
-        self.usb.clone()
+        self.usb.as_ref().map(|usb| (usb.id, usb.session.clone()))
     }
 
     pub fn usb_current(&self, session: &Session) -> bool {
-        self.controller.is_current(session)
+        self.usb.as_ref().is_some_and(|usb| {
+            usb.probe
+                .as_ref()
+                .unwrap_or(&self.controller)
+                .is_current(session)
+        })
+    }
+
+    fn promote_usb(&mut self) {
+        let usb = self.usb.as_mut().unwrap();
+        let Some(probe) = usb.probe.take() else {
+            return;
+        };
+        usb.resume = self
+            .current
+            .active
+            .as_ref()
+            .filter(|a| a.transport == Transport::Bluetooth)
+            .and_then(|a| a.device_id);
+        // Under the service lock, invalidate both GATT callbacks and retry
+        // timers before the new source can publish a single action.
+        self.controller = probe;
+        let id = usb.id;
+        self.yield_bluetooth();
+        self.gamepad.handoff();
+        self.current.update_controller(&self.controller, Some(id));
+        self.notify();
     }
 
     pub fn usb_report(
@@ -137,6 +188,10 @@ impl Playback {
         report: Report,
         native: bool,
     ) -> Result<(), usb::Error> {
+        if !self.usb_current(session) {
+            return Err(usb::Error::Cancelled);
+        }
+        self.promote_usb();
         let previous = self.controller.report();
         if !self.controller.apply(session, Event::Report(report)) {
             return Err(usb::Error::Cancelled);
@@ -144,7 +199,7 @@ impl Playback {
         let changed = self.current.usb != Availability::Ready || previous != report;
         if changed {
             self.current
-                .update_controller(&self.controller, self.usb.as_ref().map(|(id, _)| *id));
+                .update_controller(&self.controller, self.usb.as_ref().map(|usb| usb.id));
         }
         if let Err(error) = self.gamepad.update(&self.current, Some(native)) {
             let fault = if error.kind() == std::io::ErrorKind::PermissionDenied {
@@ -163,15 +218,12 @@ impl Playback {
     }
 
     pub fn usb_failed(&mut self, session: &Session, error: usb::Error) {
-        let event = match error {
-            usb::Error::Timeout => Event::TimedOut,
-            usb::Error::Removed | usb::Error::Cancelled => Event::Disconnected,
-            _ => Event::InitializationFailed,
-        };
-        if !self.controller.apply(session, event) {
+        if !self.usb_current(session) {
             return;
         }
-        let (id, _) = self.usb.take().unwrap();
+        let Usb {
+            id, probe, resume, ..
+        } = self.usb.take().unwrap();
         if error == usb::Error::Removed {
             self.current.devices.retain(|d| d.id != id);
         } else if error != usb::Error::Cancelled {
@@ -182,23 +234,55 @@ impl Playback {
         } else {
             Availability::Unavailable
         };
+        if probe.is_some() {
+            // Setup failed. The visible session and its output never changed.
+            self.notify();
+            return;
+        }
+        let event = match error {
+            usb::Error::Timeout => Event::TimedOut,
+            usb::Error::Removed | usb::Error::Cancelled => Event::Disconnected,
+            _ => Event::InitializationFailed,
+        };
+        self.controller.apply(session, event);
         self.current.update_controller(&self.controller, None);
+        if let Some(id) = resume.filter(|_| error != usb::Error::Cancelled) {
+            self.gamepad.handoff();
+            self.notify();
+            if self.connect_bluetooth(id).is_ok() {
+                return;
+            }
+            // An absent adapter can still recover through the bounded retry
+            // path. Do not leave an idle virtual device during that wait.
+            let _ = self.gamepad.update(&self.current, None);
+            self.retry_saved(id);
+            return;
+        }
         let _ = self.gamepad.update(&self.current, None);
         self.notify();
     }
 
-    pub fn disconnect(&mut self) -> Result<(), ServiceError> {
-        if let Some((_, session)) = self.usb_request() {
-            self.usb_failed(&session, usb::Error::Cancelled);
-            Ok(())
-        } else if self.disconnect_bluetooth() {
-            self.bluetooth
-                .disarm()
-                .map_err(|_| ServiceError::Failed("could not save disconnect preference".into()))
-        } else {
-            self.require_idle()?;
-            Err(ServiceError::InvalidState("no live controller".into()))
+    fn cancel_probe(&mut self) {
+        if self.usb.as_ref().is_some_and(|usb| usb.probe.is_some()) {
+            self.usb = None;
         }
+    }
+
+    pub fn disconnect(&mut self) -> Result<(), ServiceError> {
+        self.cancel_probe();
+        if let Some((_, session)) = self.usb_request() {
+            let handed_off = self.usb.as_ref().unwrap().resume.is_some();
+            self.usb_failed(&session, usb::Error::Cancelled);
+            if !handed_off {
+                return Ok(());
+            }
+        } else if !self.disconnect_bluetooth() {
+            self.require_idle()?;
+            return Err(ServiceError::InvalidState("no live controller".into()));
+        }
+        self.bluetooth
+            .disarm()
+            .map_err(|_| ServiceError::Failed("could not save disconnect preference".into()))
     }
 
     pub fn start(&mut self, transport: Transport) -> Result<(), ServiceError> {
@@ -214,6 +298,7 @@ impl Playback {
             frames.push_back(frame);
         })
         .map_err(|_| ServiceError::Failed("invalid replay scenario".into()))?;
+        self.cancel_probe();
         self.bluetooth.clear();
         self.pending = frames;
         self.advance()
@@ -273,10 +358,12 @@ impl Playback {
     pub fn shutdown(&mut self) {
         if self.current.source == Source::Replay {
             let _ = self.stop();
-        } else if self.usb.is_some() {
-            let _ = self.disconnect();
         } else {
             // A daemon restart preserves the user's recovery preference.
+            self.cancel_probe();
+            if let Some((_, session)) = self.usb_request() {
+                self.usb_failed(&session, usb::Error::Cancelled);
+            }
             self.disconnect_bluetooth();
         }
         if self.current.discovering {

@@ -275,4 +275,5 @@ async fn disconnect_cancels_a_pending_connect_without_waiting_for_its_timeout() 
     assert!(state.lock().unwrap().bluetooth.issue().is_none());
 }
 
+mod handoff;
 mod recovery;

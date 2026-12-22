@@ -36,7 +36,8 @@ layout, commands and behavior with games still need hardware verification.
 - The first valid [decoded report](../ns2pro-protocol) and successful output
   selection establish readiness. The daemon rechecks native input while
   streaming. Unplug, cancellation or a second without valid input clears
-  controls and battery, releases the fallback and closes the connection.
+  controls and battery and ends USB input. During a handoff the fallback
+  stays open in a neutral state.
   **Disconnect** ends daemon processing. A native kernel gamepad can remain
   available independently.
 
@@ -192,6 +193,48 @@ oldest queued snapshot is evicted so playback can continue. On a revision
 gap, discard stale state and subscribe again as described in the interface
 guide. SIGTERM and SIGINT stop playback and allow up to two seconds to send
 pending state. Always clear the display on service loss.
+
+## Switching between Bluetooth and USB
+
+The daemon manages one controller at a time. While Bluetooth is scanning,
+connecting, retrying or streaming, a newly detected USB interface gets a
+separate input probe. A charger produces no USB data interface. External
+power readings, invalid packets and failed initialization leave the wireless
+session alone. Use the active transport shown above the battery reading to
+see which connection is supplying input.
+
+The first valid USB report retires the wireless session and cancels pending
+scans and retries. The daemon publishes neutral controls and clears power
+before publishing the USB report. If USB input then disappears, the daemon
+tries the previous Bluetooth connection with a fresh session. Explicit
+**Disconnect** cancels the handoff and suppresses automatic return. If only a
+scan was running there is no selected connection to resume.
+
+When both sources use the virtual gamepad, the same event device stays
+open through the switch. The daemon centers the axes and releases held keys.
+A button or D-pad direction held across the switch must be released before
+it can trigger a new action. The GTK tester continues to show physical input.
+Native gamepads remain under kernel control. The daemon never grabs or hides
+another device and never uses its own virtual gamepad as an input source.
+
+### Verify the handoff
+
+In an isolated VM, start the daemon and GTK window as a regular user with
+access to uinput. Supply Bluetooth notifications from a private BlueZ mock
+and USB reports from a synthetic hidraw interface. Keep an independent
+evdev client open on the virtual pad throughout the following steps.
+
+1. Connect over Bluetooth, hold A and attach USB while reporting A down on
+   both transports. Check that GTK switches to USB and evdev sees one
+   release with no second press. Confirm one gamepad is present.
+2. Release A, hold B over USB and remove the USB interface while the
+   Bluetooth mock reports B down. Check for a single release, neutral key
+   state and Bluetooth in GTK. Send a release followed by a fresh press.
+3. Repeat both directions on the same event descriptor. Disconnect and
+   check that the virtual gamepad disappears.
+
+Repeat on an official controller with a data cable and a charge-only cable.
+Check independent native input and Steam separately on the physical system.
 
 ## Linux gamepad mapping
 

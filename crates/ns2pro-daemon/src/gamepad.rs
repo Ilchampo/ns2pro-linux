@@ -146,9 +146,42 @@ fn open() -> io::Result<Writer> {
 struct Pad {
     write: Writer,
     last: Option<Frame>,
+    // A button already down on the old transport needs a release before
+    // the same physical press can trigger another Linux key-down.
+    held: [bool; BUTTONS.len()],
+    hat: [i32; 2],
 }
 
 impl Pad {
+    fn handoff(&mut self) -> io::Result<()> {
+        if let Some(previous) = &self.last {
+            for (held, down) in self.held.iter_mut().zip(previous.keys) {
+                *held |= down;
+            }
+            for (held, value) in self.hat.iter_mut().zip(&previous.axes[4..]) {
+                if *value != 0 {
+                    *held = *value;
+                }
+            }
+        }
+        self.send(Frame::default())
+    }
+
+    fn input(&mut self, mut frame: Frame) -> io::Result<()> {
+        for (down, held) in frame.keys.iter_mut().zip(&mut self.held) {
+            *held &= *down;
+            *down &= !*held;
+        }
+        for (value, held) in frame.axes[4..].iter_mut().zip(&mut self.hat) {
+            if *value == *held {
+                *value = 0;
+            } else {
+                *held = 0;
+            }
+        }
+        self.send(frame)
+    }
+
     fn send(&mut self, frame: Frame) -> io::Result<()> {
         let events = frame.events(self.last.as_ref());
         if !events.is_empty() {
@@ -177,6 +210,16 @@ pub struct Gamepad {
 impl Gamepad {
     pub fn new(replay: bool) -> Self {
         Self { replay, pad: None }
+    }
+
+    /// Release before switching sources. Preserve the same uinput fd for
+    /// games that opened it once. A failed reset must retire that fd.
+    pub fn handoff(&mut self) {
+        if let Some(mut pad) = self.pad.take() {
+            if pad.handoff().is_ok() {
+                self.pad = Some(pad);
+            }
+        }
     }
 
     /// Only a negative native probe for the selected live controller permits
@@ -212,9 +255,11 @@ impl Gamepad {
             None => Pad {
                 write: create()?,
                 last: Some(Frame::default()),
+                held: [false; BUTTONS.len()],
+                hat: [0; 2],
             },
         };
-        pad.send(if connected {
+        pad.input(if connected {
             Frame::from_input(&state.input)
         } else {
             Frame::default()
