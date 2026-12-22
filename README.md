@@ -49,7 +49,7 @@ Run these commands as root on a clean Debian system, or prefix each with
 ```sh
 apt-get update
 apt-get install -y --no-install-recommends \
-  ca-certificates git build-essential rustc cargo rustfmt rust-clippy dbus-daemon \
+  ca-certificates git build-essential rustc cargo rustfmt rust-clippy dbus-daemon udev \
   pkg-config libdbus-1-dev libusb-1.0-0-dev libgtk-4-dev librsvg2-common adwaita-icon-theme fonts-cantarell xvfb xauth
 ```
 
@@ -91,6 +91,14 @@ before the final disconnect.
 The command checks the full controller state after every step and exits with
 a nonzero status on a mismatch. It prints a trace to the terminal, needs no
 USB device, Bluetooth service or `/dev/uinput`, and sends no input to games.
+
+### Device access and diagnostics
+
+Use the [Debian 13 access guide](udev) for the controller rule, optional
+virtual gamepad access and recovery steps. Keep the daemon and UI unprivileged.
+Run `ns2pro-daemon --diagnostics` in the affected desktop session for a
+redacted report. From a checkout use
+`cargo run --quiet --locked -p ns2pro-daemon -- --diagnostics`.
 
 ### Run the per-user daemon
 

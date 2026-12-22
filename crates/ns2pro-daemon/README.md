@@ -4,6 +4,10 @@ From the repository root, run `cargo run --locked -p ns2pro-daemon` as your
 desktop user. The daemon claims one name on the session bus. A second copy
 exits with an error. Press Ctrl+C to stop the foreground process.
 
+For [Debian permissions and troubleshooting](../../udev), run
+`cargo run --quiet --locked -p ns2pro-daemon -- --diagnostics` in the
+affected desktop session. Only share the reviewed report.
+
 The default daemon monitors USB and checks for a powered Bluetooth adapter.
 It scans for nearby devices only on request.
 Use `cargo run --locked -p ns2pro-daemon -- --replay-only` to skip device
@@ -44,8 +48,8 @@ layout, commands and behavior with games still need hardware verification.
 If the interface is busy, close competing controller software and retry
 **Connect**. For access errors check the user's permissions on the matching
 hidraw and evdev nodes, the USB device for configuration, and `/dev/uinput`
-when fallback is needed. The daemon installs no permission rules. Keep it
-unprivileged. A charge-only cable will not expose the USB device.
+when fallback is needed. The [controller and optional uinput rules](../../udev)
+are installed separately by an administrator. A charge-only cable will not expose the USB device.
 
 ## Live Bluetooth LE preview
 
@@ -178,6 +182,7 @@ input. Use `controller_call Disconnect` to stop or cancel. For a saved device
 use `controller_call Reconnect t "$id"` or `controller_call Forget t "$id"`.
 Read a new snapshot for handles after each daemon restart. Check
 `controller_call GetBluetoothIssue` for adapter or connection diagnostics.
+Use `controller_call GetUsbIssue` for the most recent USB failure.
 
 Start simulation only when idle. Use `0` for USB or `1` for Bluetooth LE. Run `controller_call StopSimulation`
 during playback to cancel it. To see all the signals, start

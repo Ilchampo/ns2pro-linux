@@ -102,6 +102,11 @@ impl TestService {
         (self.0.clone(),)
     }
 
+    fn get_usb_issue(&self) -> Option<ns2pro_dbus::UsbIssue> {
+        (self.0.usb == Availability::PermissionDenied)
+            .then_some(ns2pro_dbus::UsbIssue::ConfigurationDenied)
+    }
+
     async fn start_discovery(
         &mut self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
@@ -122,6 +127,7 @@ impl TestService {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> Result<(), ServiceError> {
         self.0.discovering = false;
+        self.0.usb = Availability::PermissionDenied;
         self.0.devices = vec![
             Device {
                 id: 4,
@@ -259,6 +265,7 @@ async fn exercise() {
     assert!(view.scan.label().unwrap().contains("Stop"));
     view.scan.emit_clicked();
     until(|| !manager.state.borrow().devices.is_empty() && !manager.pending.get()).await;
+    until(|| view.usb_issue.get() == Some(ns2pro_dbus::UsbIssue::ConfigurationDenied)).await;
     view.connection.emit_clicked();
     until(|| !manager.pending.get()).await;
     assert!(view.notice.text().starts_with("Permission denied"));
@@ -345,4 +352,44 @@ fn a_present_usb_device_can_retry_without_claiming_it_is_ready() {
         );
         assert_eq!(model::status(&state), "Disconnected");
     }
+}
+
+#[test]
+fn recovery_names_the_failed_operation_and_a_non_root_next_step() {
+    use ns2pro_dbus::{BluetoothIssue, UsbIssue};
+    for (issue, operation, step) in [
+        (UsbIssue::ConfigurationDenied, "configuration", "udev"),
+        (UsbIssue::HidrawDenied, "hidraw", "udev"),
+        (UsbIssue::NativeDenied, "evdev", "seat"),
+        (UsbIssue::OutputDenied, "/dev/uinput", "ns2pro-uinput"),
+        (UsbIssue::OutputMissing, "gamepad", "module"),
+    ] {
+        let text = model::usb_recovery(issue);
+        assert!(text.contains(operation) && text.contains(step));
+        assert!(!text.contains("sudo"));
+    }
+    assert!(model::bluetooth_recovery(BluetoothIssue::Unavailable).contains("bluetooth.service"));
+    assert!(model::bluetooth_recovery(BluetoothIssue::Denied).contains("system bus"));
+    assert!(model::bluetooth_recovery(BluetoothIssue::NativeDenied).contains("evdev"));
+    assert!(model::bluetooth_recovery(BluetoothIssue::OutputMissing).contains("module"));
+}
+
+#[test]
+fn background_failures_refresh_diagnostics_while_wireless_reports_do_not() {
+    let mut s = Snapshot {
+        active: Some(Active {
+            transport: Transport::Bluetooth,
+            connected: true,
+            device_id: Some(8),
+        }),
+        devices: vec![saved()],
+        ..Snapshot::default()
+    };
+    let mut next = s.clone();
+    next.revision += 1;
+    assert!(!model::input_only(&s, &next));
+    next.input.pressed.push(ns2pro_dbus::Button::A);
+    assert!(model::input_only(&s, &next));
+    s.usb = Availability::PermissionDenied;
+    assert!(!model::input_only(&s, &next));
 }

@@ -123,6 +123,7 @@ async fn exercise(address: &str, private_bus: Process) {
         .expect_exit(false, "ns2pro-daemon: service already running\n")
         .await;
     let proxy = observer.commands();
+    assert_eq!(proxy.get_usb_issue().await.unwrap(), None);
     assert_eq!(
         proxy.get_bluetooth_issue().await.unwrap(),
         Some(ns2pro_dbus::BluetoothIssue::Unavailable)
@@ -245,4 +246,30 @@ async fn check_session(address: &str, observer: &mut Subscription, transport: Tr
     assert!(joined);
     assert_eq!(observer.next_change().await.unwrap(), idle);
     assert_eq!(observer.commands().get_snapshot().await.unwrap(), idle);
+}
+
+#[test]
+fn diagnostics_tolerate_missing_services_and_omit_bus_details() {
+    let (_bus, address) = Process::private_bus();
+    let output = Command::new(env!("CARGO_BIN_EXE_ns2pro-daemon"))
+        .arg("--diagnostics")
+        .env("DBUS_SESSION_BUS_ADDRESS", &address)
+        .env("DBUS_SYSTEM_BUS_ADDRESS", &address)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let report = String::from_utf8(output.stdout).unwrap();
+    for field in [
+        "ns2pro-linux=",
+        "kernel=",
+        "bluez=",
+        "bluez-service=absent",
+        "daemon=unreachable",
+        "active=unknown",
+    ] {
+        assert!(report.contains(field), "{report}");
+    }
+    assert!(!report.contains("unix:"));
+    assert!(!report.contains(&address));
 }

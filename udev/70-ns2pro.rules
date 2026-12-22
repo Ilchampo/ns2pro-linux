@@ -1,0 +1,9 @@
+# Active local seat only. USB configuration uses the usbfs device node.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="057e", ATTR{idProduct}=="2069", TAG+="uaccess"
+
+# Interface attributes and device IDs belong to different USB ancestors.
+SUBSYSTEM=="hidraw", KERNEL=="hidraw[0-9]*", SUBSYSTEMS=="usb", ATTRS{bInterfaceNumber}=="00", ATTRS{bInterfaceClass}=="03", ATTRS{bInterfaceSubClass}=="00", ATTRS{bInterfaceProtocol}=="00", ENV{.NS2PRO_HID}="1"
+ENV{.NS2PRO_HID}=="1", SUBSYSTEMS=="usb", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="2069", TAG+="uaccess"
+
+# Also check native capabilities if the kernel did not classify a joystick.
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", ATTRS{id/bustype}=="0003|0005", ATTRS{id/vendor}=="057e", ATTRS{id/product}=="2069", ENV{ID_INPUT_KEYBOARD}!="1", ENV{ID_INPUT_MOUSE}!="1", TAG+="uaccess"

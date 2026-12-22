@@ -24,7 +24,7 @@ jobs:
           test "$(dpkg --print-architecture)" = amd64
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates git build-essential rustc cargo rustfmt rust-clippy dbus-daemon \
+            ca-certificates git build-essential rustc cargo rustfmt rust-clippy dbus-daemon udev \
             pkg-config libdbus-1-dev libusb-1.0-0-dev libgtk-4-dev librsvg2-common adwaita-icon-theme fonts-cantarell xvfb xauth
           rustc --version
           cargo --version
@@ -34,6 +34,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Verify controller and optional virtual output rules
+        run: udevadm verify --resolve-names=never udev/*.rules udev/optional/*.rules
 
       - name: Check formatting
         run: cargo fmt --all -- --check
