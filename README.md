@@ -184,6 +184,8 @@ desktop launcher. It checks removal, reinstalls and repeats both demos,
 then checks purge before uploading the package and checksum. The
 [desktop VM checks](packaging/TESTING.md) also cover a real user session,
 service recovery, upgrades and saved preferences.
+The [Linux Mint validation plan](packaging/MINT.md) is separate. Mint
+support remains unverified.
 
 ```sh
 cargo fmt --all -- --check
