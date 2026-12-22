@@ -1,0 +1,18 @@
+[package]
+name = "ns2pro-dbus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.85"
+description = "Session D-Bus contract and client for NS2Pro Linux"
+
+[dependencies]
+futures-lite = "2"
+ns2pro-core = { path = "../ns2pro-core" }
+serde = { version = "1", features = ["derive"] }
+serde_repr = "0.1"
+thiserror.workspace = true
+zbus = { version = "5", default-features = false, features = ["async-io", "option-as-array"] }
+
+[dev-dependencies]
+async-io = "2"
