@@ -19,6 +19,17 @@ pub enum Availability {
     PermissionDenied = 2,
 }
 
+/// Optional detail for an unavailable Bluetooth backend. Separate from the
+/// v1 snapshot so existing clients keep decoding the three availability codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize_repr, Deserialize_repr, Type)]
+#[repr(u32)]
+pub enum BluetoothIssue {
+    Unavailable = 0,
+    Missing = 1,
+    Disabled = 2,
+    Denied = 3,
+}
+
 // Keep the wire numbers independent of the model's declaration order.
 macro_rules! model_enum {
     ($name:ident { $($variant:ident = $number:literal),+ $(,)? }) => {

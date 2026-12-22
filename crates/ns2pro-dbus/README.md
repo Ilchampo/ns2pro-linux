@@ -60,8 +60,9 @@ The service validates every request, even if the UI enabled it earlier.
 | Method | USB | Bluetooth LE |
 | --- | --- | --- |
 | `GetSnapshot()` | Always available while the service runs | Same |
+| `GetBluetoothIssue()` | Independent of USB | Optional adapter diagnostic, described below |
 | `StartDiscovery()`, `StopDiscovery()` | Hotplug is automatic. These calls only control Bluetooth. | Start with a ready adapter while idle. Stop during a scan. An empty list is valid. |
-| `Connect(id: t)` | Select a present data device while idle. A charging cable alone is insufficient. | Select a discovered device while idle. The service handles pairing. |
+| `Connect(id: t)` | Select a present data device while idle. A charging cable alone is insufficient. | Select one result during discovery and end the scan. Live GATT input is pending. |
 | `Disconnect()` | End or cancel the active live session. The cable can stay attached. | End or cancel the live connection and retain pairing. |
 | `Reconnect(id: t)` | Unsupported. Reattach or use Connect on a present device. | Reconnect a saved device while idle. |
 | `Forget(id: t)` | Unsupported | Remove a disconnected saved device and invalidate its handle. |
@@ -73,7 +74,19 @@ The daemon tries the first new attachment automatically. USB stays
 `Unavailable` while connecting, becomes `Ready` after valid input and
 output selection, and reports `PermissionDenied` on access errors.
 A present handle permits a manual retry after disconnect or failure.
-Bluetooth discovery, connect, reconnect and forget require a ready adapter.
+Bluetooth `Ready` means a powered adapter is available for discovery.
+`StartDiscovery` clears the previous selection. Only a current Bluetooth
+handle can be selected during the scan. Selection leaves one unsaved
+Bluetooth entry, clears `discovering` and keeps `active` absent.
+`StopDiscovery` or 30 seconds without selection clears all Bluetooth
+results. USB handles remain valid. Saved-device operations are planned.
+
+The optional v1 method `GetBluetoothIssue()` returns an array of zero or one
+unsigned integer (`au`). An empty result means no known problem. Codes are
+unavailable service or scan failure (0), missing adapter (1), disabled (2)
+and permission denied (3). Clients can fall back to the existing availability
+field on older daemons. A change of issue advances the snapshot revision.
+
 On backend loss the service ends its scan or session.
 Simulation requires no hardware or backend. It excludes live commands and
 discovery, keeps `Source::Replay` through simulated disconnects, and returns

@@ -11,8 +11,9 @@ input testing.
   tester. It shows connection and power readings, physical buttons, D-pad
   directions and both sticks. You can run either simulation from either tab.
 - [`ns2pro-daemon`](crates/ns2pro-daemon) detects the official Switch 2 Pro
-  over [USB](crates/ns2pro-daemon#live-usb-preview) and runs USB and Bluetooth
-  simulations on the session bus. Replay sends no game input
+  over [USB](crates/ns2pro-daemon#live-usb-preview) and supports
+  [Bluetooth LE discovery](crates/ns2pro-daemon#bluetooth-le-discovery).
+  It runs USB and Bluetooth simulations on the session bus. Replay sends no game input
   by default. Developers can [test a virtual gamepad in a VM](crates/ns2pro-daemon#virtual-gamepad-test-in-an-isolated-vm).
   A [systemd user unit](systemd/ns2pro-daemon.service) is available.
 - [`ns2pro-dbus`](crates/ns2pro-dbus) defines the session D-Bus API and
@@ -32,8 +33,9 @@ input testing.
 - [`hid-descriptor`](crates/hid-descriptor) parses short and long HID report
   descriptor items, interprets global and local state, and reports malformed input.
 
-USB is a preview tested with scripted I/O. Physical controller validation
-is pending. Bluetooth is currently simulation-only.
+USB input and Bluetooth discovery are previews tested with scripted I/O.
+Physical controller validation is pending. Bluetooth gameplay and live
+Bluetooth input are still in development.
 Run `cargo test -p ns2pro-protocol --locked` to check the decoder against
 the fixtures without hardware.
 
@@ -48,7 +50,7 @@ Run these commands as root on a clean Debian system, or prefix each with
 apt-get update
 apt-get install -y --no-install-recommends \
   ca-certificates git build-essential rustc cargo rustfmt rust-clippy dbus-daemon \
-  pkg-config libusb-1.0-0-dev libgtk-4-dev librsvg2-common adwaita-icon-theme fonts-cantarell xvfb xauth
+  pkg-config libdbus-1-dev libusb-1.0-0-dev libgtk-4-dev librsvg2-common adwaita-icon-theme fonts-cantarell xvfb xauth
 ```
 
 `dbus-daemon` supplies private buses for the client and daemon tests.
@@ -93,7 +95,7 @@ USB device, Bluetooth service or `/dev/uinput`, and sends no input to games.
 ### Run the per-user daemon
 
 Run `cargo run --locked -p ns2pro-daemon` in a desktop terminal to watch for
-USB controllers. Add `-- --replay-only` for simulation without hardware access.
+USB controllers and check Bluetooth availability. Add `-- --replay-only` for simulation without hardware access.
 In a second terminal, use the [daemon instructions](crates/ns2pro-daemon)
 to start replay, inspect snapshots or install the optional user unit.
 
@@ -118,6 +120,13 @@ startup or attachment. **Detected** means it found the controller.
 **Ready** requires valid input and a working output path. Use **Disconnect**
 to end the daemon session and **Connect** to retry with the cable attached.
 Disconnect before starting a simulation.
+
+For Bluetooth discovery, use Debian’s `bluez` service and a powered Bluetooth
+LE adapter. Hold the controller’s sync button until its lights flash, choose
+**Scan Bluetooth**, pick a result and press **Select** within 30 seconds.
+**Select** stops discovery and keeps the choice in daemon memory.
+**Stop scan** cancels and clears results. Selection leaves the controller
+disconnected until live Bluetooth input is implemented.
 
 Use Tab and Shift+Tab to move between controls, arrows to select a controller,
 and Space or Enter to activate a button. Hold Alt to show keyboard shortcuts.

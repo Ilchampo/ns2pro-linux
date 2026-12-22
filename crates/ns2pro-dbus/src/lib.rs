@@ -29,6 +29,7 @@ pub enum ServiceError {
 )]
 pub trait Controller {
     fn get_snapshot(&self) -> Result<Snapshot, ServiceError>;
+    fn get_bluetooth_issue(&self) -> Result<Option<BluetoothIssue>, ServiceError>;
     fn start_discovery(&self) -> Result<(), ServiceError>;
     fn stop_discovery(&self) -> Result<(), ServiceError>;
     fn connect(&self, id: u64) -> Result<(), ServiceError>;

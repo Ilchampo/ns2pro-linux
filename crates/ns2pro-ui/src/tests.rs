@@ -37,9 +37,10 @@ fn only_ready_transports_offer_live_commands() {
     }
     state.bluetooth = Availability::Ready;
     state.devices[0].saved = false;
+    state.discovering = true;
     assert_eq!(
         model::controls(&state, state.devices.first()).connection,
-        Some(Action::Connect(8))
+        Some(Action::Select(8))
     );
     state.source = Source::Replay;
     assert_eq!(
@@ -103,6 +104,13 @@ impl TestService {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> Result<(), ServiceError> {
         self.0.discovering = true;
+        if !self.0.devices.is_empty() {
+            self.0.devices.push(Device {
+                id: 9,
+                saved: false,
+                ..saved()
+            });
+        }
         self.publish(&emitter).await
     }
 
@@ -123,7 +131,16 @@ impl TestService {
         self.publish(&emitter).await
     }
 
-    fn connect(&self, id: u64) -> Result<(), ServiceError> {
+    async fn connect(
+        &mut self,
+        id: u64,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), ServiceError> {
+        if self.0.discovering {
+            assert_eq!(id, 9);
+            self.0.discovering = false;
+            return self.publish(&emitter).await;
+        }
         assert_eq!(id, 4);
         Err(ServiceError::PermissionDenied("private diagnostic".into()))
     }
@@ -250,6 +267,15 @@ async fn exercise() {
     view.forget.emit_clicked();
     view.forget.emit_clicked();
     until(|| manager.state.borrow().devices.len() == 1 && !manager.pending.get()).await;
+    view.scan.emit_clicked();
+    until(|| manager.state.borrow().discovering && !manager.pending.get()).await;
+    view.devices.set_selected(1);
+    assert!(view.connection.label().unwrap().contains("Select"));
+    view.connection.emit_clicked();
+    until(|| !manager.state.borrow().discovering && !manager.pending.get()).await;
+    assert_eq!(view.connection.label().unwrap(), "Selected");
+    assert!(!view.connection.is_sensitive());
+    assert_eq!(view.status.text(), "Disconnected");
     view.play_usb.emit_clicked();
     until(|| view.stop.is_visible() && !manager.pending.get()).await;
     assert_eq!(view.source.text(), "SIMULATED  ·  USB");

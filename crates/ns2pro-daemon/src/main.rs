@@ -1,3 +1,4 @@
+mod bluetooth;
 mod gamepad;
 mod playback;
 mod usb;
@@ -32,13 +33,16 @@ impl Service {
         (self.0.lock().unwrap().current.clone(),)
     }
 
+    fn get_bluetooth_issue(&self) -> Option<ns2pro_dbus::BluetoothIssue> {
+        self.0.lock().unwrap().bluetooth.issue()
+    }
+
     fn start_discovery(&self) -> Result<(), ServiceError> {
-        self.unavailable()
+        self.0.lock().unwrap().start_discovery()
     }
 
     fn stop_discovery(&self) -> Result<(), ServiceError> {
-        self.0.lock().unwrap().require_idle()?;
-        Err(ServiceError::InvalidState("no discovery running".into()))
+        self.0.lock().unwrap().stop_discovery()
     }
 
     fn connect(&self, id: u64) -> Result<(), ServiceError> {
@@ -71,7 +75,7 @@ impl Service {
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    let (usb, replay_uinput) = match args.next() {
+    let (live, replay_uinput) = match args.next() {
         None => (true, false),
         Some(arg) if arg == "--replay-only" && args.next().is_none() => (false, false),
         Some(arg) if arg == "--replay-uinput" && args.next().is_none() => (false, true),
@@ -80,7 +84,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match async_io::block_on(run(usb, replay_uinput)) {
+    match async_io::block_on(run(live, replay_uinput)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             // Never log bus addresses, method arguments or controller data.
@@ -90,7 +94,7 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(usb: bool, replay_uinput: bool) -> Result<(), &'static str> {
+async fn run(live: bool, replay_uinput: bool) -> Result<(), &'static str> {
     let mut signals =
         Signals::new([Signal::Term, Signal::Int]).map_err(|_| "cannot watch signals")?;
     let (updates, changes) = async_channel::bounded(32);
@@ -120,16 +124,27 @@ async fn run(usb: bool, replay_uinput: bool) -> Result<(), &'static str> {
         .map_err(|_| "cannot watch service ownership")?;
 
     // Start hardware access only after exclusive service ownership.
-    let worker = if usb {
-        let state = state.clone();
-        Some(
-            std::thread::Builder::new()
-                .name("usb".into())
-                .spawn(move || usb::watch(state))
-                .map_err(|_| "cannot start USB worker")?,
-        )
+    let workers = if live {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| "cannot start Bluetooth runtime")?;
+        let bt = state.clone();
+        let bluetooth = std::thread::Builder::new()
+            .name("bluetooth".into())
+            .spawn(move || bluetooth::watch(bt, runtime))
+            .map_err(|_| "cannot start Bluetooth worker")?;
+        let usb = state.clone();
+        let usb = std::thread::Builder::new()
+            .name("usb".into())
+            .spawn(move || usb::watch(usb))
+            .map_err(|_| {
+                state.lock().unwrap().shutdown();
+                "cannot start USB worker"
+            })?;
+        vec![usb, bluetooth]
     } else {
-        None
+        vec![]
     };
 
     // Keep all bus I/O outside the state lock. A pending signal write must
@@ -171,8 +186,8 @@ async fn run(usb: bool, replay_uinput: bool) -> Result<(), &'static str> {
     .await;
     // Bus loss or a failed signal write can bypass signal-driven shutdown.
     state.lock().unwrap().shutdown();
-    if let Some(worker) = worker {
-        worker.join().map_err(|_| "USB worker failed")?;
+    for worker in workers {
+        worker.join().map_err(|_| "device worker failed")?;
     }
     result?;
     bus.close().await.map_err(|_| "cannot close session bus")

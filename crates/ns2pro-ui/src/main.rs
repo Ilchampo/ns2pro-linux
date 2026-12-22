@@ -149,6 +149,26 @@ impl Manager {
         self.render();
     }
 
+    async fn observed(&self, snapshot: Snapshot, proxy: &ControllerProxy<'_>) {
+        // The additive diagnostic is optional on older v1 daemons. Never
+        // query it on each live report or display backend error strings.
+        let query = snapshot.bluetooth == ns2pro_dbus::Availability::Unavailable
+            && snapshot.active.is_none()
+            && snapshot.source == ns2pro_dbus::Source::Live;
+        self.view.bluetooth_issue.set(None);
+        self.update(snapshot);
+        if query {
+            let issue =
+                glib::future_with_timeout(Duration::from_millis(500), proxy.get_bluetooth_issue())
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .flatten();
+            self.view.bluetooth_issue.set(issue);
+            self.render();
+        }
+    }
+
     async fn watch(self: Rc<Self>) {
         loop {
             let open = async {
@@ -159,9 +179,9 @@ impl Manager {
                 glib::future_with_timeout(Duration::from_secs(5), open).await
             {
                 self.proxy.replace(Some(subscription.commands().clone()));
-                self.update(initial);
+                self.observed(initial, subscription.commands()).await;
                 while let Ok(snapshot) = subscription.next_change().await {
-                    self.update(snapshot);
+                    self.observed(snapshot, subscription.commands()).await;
                 }
                 // Invalidate commands and device handles before trying another owner.
                 self.generation.set(self.generation.get() + 1);
