@@ -11,6 +11,9 @@ input testing.
   from decoded input. It models buttons, the D-pad, sticks and battery state.
   Losing a connection releases held controls, clears power readings and
   prevents delayed events from changing a new session.
+- [`ns2pro-fixtures`](crates/ns2pro-fixtures) provides synthetic USB reports
+  and Bluetooth notifications paired with expected controller states or
+  errors for hardware-free testing.
 - [`hid-descriptor`](crates/hid-descriptor) parses short and long HID report
   descriptor items, interprets global and local state, and reports malformed input.
 

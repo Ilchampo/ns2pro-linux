@@ -1,0 +1,10 @@
+[package]
+name = "ns2pro-fixtures"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Synthetic Switch 2 Pro input reports for decoder tests and replay"
+
+[dependencies]
+ns2pro-core = { path = "../ns2pro-core" }
