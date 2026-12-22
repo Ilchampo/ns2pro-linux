@@ -48,6 +48,9 @@ pub fn error_message(action: Action, error: ServiceError) -> &'static str {
         ServiceError::InvalidState(_) => {
             "The controller state changed. Check the current connection."
         }
+        ServiceError::Failed(_) if matches!(action, Action::Forget(_) | Action::Disconnect) => {
+            "Could not save the change. Check your NS2Pro state directory permissions."
+        }
         ServiceError::Failed(_) | ServiceError::Bus(_) => {
             "The service could not complete the request."
         }
@@ -78,7 +81,7 @@ pub fn controls(state: &Snapshot, selected: Option<&Device>) -> Controls {
         controls.connection = Some(Action::Disconnect);
     } else if state.discovering {
         controls.discovery = Some(Action::StopDiscovery);
-        if let Some(device) = selected.filter(|d| d.transport == Transport::Bluetooth && !d.saved) {
+        if let Some(device) = selected.filter(|d| d.transport == Transport::Bluetooth) {
             controls.connection = Some(Action::Select(device.id));
         }
     } else {
@@ -95,8 +98,10 @@ pub fn controls(state: &Snapshot, selected: Option<&Device>) -> Controls {
                 Transport::Bluetooth if state.bluetooth == Availability::Ready && !device.saved => {
                     controls.connection = Some(Action::Connect(device.id));
                 }
-                Transport::Bluetooth if state.bluetooth == Availability::Ready && device.saved => {
-                    controls.connection = Some(Action::Reconnect(device.id));
+                Transport::Bluetooth if device.saved => {
+                    if state.bluetooth == Availability::Ready {
+                        controls.connection = Some(Action::Reconnect(device.id));
+                    }
                     controls.forget = Some(Action::Forget(device.id));
                 }
                 _ => {}
@@ -172,7 +177,7 @@ pub fn bluetooth_recovery(issue: ns2pro_dbus::BluetoothIssue) -> &'static str {
             "Check that the BlueZ Bluetooth service is running and supports LE scanning."
         }
         Denied => "Check your account’s Bluetooth permissions and try again.",
-        Connect => "Bluetooth connection failed. Wake the controller and scan again.",
+        Connect => "Wake the controller and retry. If needed, hold sync and scan again.",
         Services => "Bluetooth services did not resolve. Wake the controller and retry.",
         Characteristics => {
             "Required Bluetooth controls are unavailable. Scan for the Pro Controller again."

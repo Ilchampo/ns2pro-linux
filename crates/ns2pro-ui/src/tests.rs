@@ -32,11 +32,14 @@ fn only_ready_transports_offer_live_commands() {
         let options = model::controls(&state, state.devices.first());
         assert!(options.discovery.is_none());
         assert!(options.connection.is_none());
-        assert!(options.forget.is_none());
+        assert_eq!(options.forget, Some(Action::Forget(8)));
         assert!(options.can_replay);
     }
     state.bluetooth = Availability::Ready;
-    state.devices[0].saved = false;
+    assert_eq!(
+        model::controls(&state, state.devices.first()).connection,
+        Some(Action::Reconnect(8))
+    );
     state.discovering = true;
     assert_eq!(
         model::controls(&state, state.devices.first()).connection,
@@ -271,6 +274,7 @@ async fn exercise() {
     until(|| manager.state.borrow().active.is_none() && !manager.pending.get()).await;
     view.forget.emit_clicked();
     assert!(view.cancel.is_visible());
+    assert!(view.notice.text().contains("pairings will stay unchanged"));
     view.cancel.emit_clicked();
     assert_eq!(manager.state.borrow().devices.len(), 2);
     view.forget.emit_clicked();

@@ -18,13 +18,6 @@ use zbus::{connection::Builder, fdo::DBusProxy, object_server::SignalEmitter};
 
 struct Service(Arc<Mutex<Playback>>);
 
-impl Service {
-    fn unavailable(&self) -> Result<(), ServiceError> {
-        self.0.lock().unwrap().require_idle()?;
-        Err(ServiceError::Unavailable("live backend unavailable".into()))
-    }
-}
-
 #[zbus::interface(name = "io.github.Ilchampo.NS2Pro1.Controller")]
 impl Service {
     // The outer tuple is the D-Bus argument list. Keep Snapshot a single
@@ -53,12 +46,12 @@ impl Service {
         self.0.lock().unwrap().disconnect()
     }
 
-    fn reconnect(&self, _id: u64) -> Result<(), ServiceError> {
-        self.unavailable()
+    fn reconnect(&self, id: u64) -> Result<(), ServiceError> {
+        self.0.lock().unwrap().reconnect(id)
     }
 
-    fn forget(&self, _id: u64) -> Result<(), ServiceError> {
-        self.unavailable()
+    fn forget(&self, id: u64) -> Result<(), ServiceError> {
+        self.0.lock().unwrap().forget(id)
     }
 
     fn start_simulation(&self, transport: Transport) -> Result<(), ServiceError> {
@@ -99,7 +92,11 @@ async fn run(live: bool, replay_uinput: bool) -> Result<(), &'static str> {
         Signals::new([Signal::Term, Signal::Int]).map_err(|_| "cannot watch signals")?;
     let (updates, changes) = async_channel::bounded(32);
     let (ticks, timers) = async_channel::bounded(1);
-    let state = Arc::new(Mutex::new(Playback::new(updates, ticks, replay_uinput)));
+    let mut playback = Playback::new(updates, ticks, replay_uinput);
+    if live {
+        playback.restore_bluetooth(bluetooth::saved::directory());
+    }
+    let state = Arc::new(Mutex::new(playback));
     let bus = Builder::session()
         .map_err(|_| "no session bus")?
         .serve_at(PATH, Service(state.clone()))

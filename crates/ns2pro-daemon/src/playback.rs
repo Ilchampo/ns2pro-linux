@@ -192,7 +192,9 @@ impl Playback {
             self.usb_failed(&session, usb::Error::Cancelled);
             Ok(())
         } else if self.disconnect_bluetooth() {
-            Ok(())
+            self.bluetooth
+                .disarm()
+                .map_err(|_| ServiceError::Failed("could not save disconnect preference".into()))
         } else {
             self.require_idle()?;
             Err(ServiceError::InvalidState("no live controller".into()))
@@ -245,6 +247,9 @@ impl Playback {
             self.pending.clear();
             self.current = Snapshot::default();
         }
+        if self.current.source == Source::Live {
+            self.show_saved();
+        }
         self.current.revision = revision;
         self.notify();
         if self.current.source == Source::Replay {
@@ -268,8 +273,11 @@ impl Playback {
     pub fn shutdown(&mut self) {
         if self.current.source == Source::Replay {
             let _ = self.stop();
-        } else if self.current.active.is_some() {
+        } else if self.usb.is_some() {
             let _ = self.disconnect();
+        } else {
+            // A daemon restart preserves the user's recovery preference.
+            self.disconnect_bluetooth();
         }
         if self.current.discovering {
             let _ = self.stop_discovery();

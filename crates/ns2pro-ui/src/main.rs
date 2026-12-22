@@ -125,7 +125,7 @@ impl Manager {
             confirming,
         );
         let message = if confirming {
-            Some("Forget this controller? You’ll need to pair it again.")
+            Some("Forget this controller in NS2Pro? Bluetooth pairings will stay unchanged.")
         } else {
             self.error.get()
         };

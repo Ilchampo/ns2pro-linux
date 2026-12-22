@@ -63,9 +63,9 @@ The service validates every request, even if the UI enabled it earlier.
 | `GetBluetoothIssue()` | Independent of USB | Optional adapter or connection diagnostic, described below |
 | `StartDiscovery()`, `StopDiscovery()` | Hotplug is automatic. These calls only control Bluetooth. | Start with a ready adapter while idle. Stop during a scan. An empty list is valid. |
 | `Connect(id: t)` | Select a present data device while idle. A charging cable alone is insufficient. | Select one result during discovery and end the scan. Call again with the selected handle to connect or retry. |
-| `Disconnect()` | End or cancel the active live session. The cable can stay attached. | End or cancel the live connection and retain the selection. |
+| `Disconnect()` | End or cancel the active live session. The cable can stay attached. | Cancel setup, pending retries or live input. Keep the selection in manual mode. |
 | `Reconnect(id: t)` | Unsupported. Reattach or use Connect on a present device. | Reconnect a saved device while idle. |
-| `Forget(id: t)` | Unsupported | Remove a disconnected saved device and invalidate its handle. |
+| `Forget(id: t)` | Unsupported | Remove one local preference while idle, even offline. Invalidate its handle and leave BlueZ pairings unchanged. |
 | `StartSimulation(transport: u)` | Replay USB while idle | Replay Bluetooth while idle |
 | `StopSimulation()` | Stop replay and clear input | Same |
 
@@ -75,14 +75,19 @@ The daemon tries the first new attachment automatically. USB stays
 output selection, and reports `PermissionDenied` on access errors.
 A present handle permits a manual retry after disconnect or failure.
 Bluetooth `Ready` means a powered adapter is available for discovery.
-`StartDiscovery` clears the previous selection. Only a current Bluetooth
-handle can be selected during the scan. Selection leaves one unsaved
-Bluetooth entry, clears `discovering` and keeps `active` absent.
-A second `Connect` starts GATT setup. The active session stays connecting
-until two valid notifications arrive and gamepad output succeeds. On failure,
-`active` clears and the selection remains available for a manual retry.
-`StopDiscovery` or 30 seconds without selection clears all Bluetooth
-results. USB handles remain valid. Saved-device operations are planned.
+`StartDiscovery` temporarily shows only current scan results for Bluetooth.
+A known address reuses its saved handle. Selecting a result, stopping or
+timing out restores the saved list and discards unselected temporary entries.
+USB handles remain valid.
+
+Selection clears `discovering` and keeps `active` absent. A second `Connect`
+starts GATT setup. Two valid notifications and successful gamepad output
+establish readiness and mark the device saved. `Reconnect` accepts only a
+saved Bluetooth handle. On loss, input and power clear. During a pending
+[automatic retry](../ns2pro-daemon#reconnecting-and-forgetting), `active`
+contains the saved handle with `connected` false. `Disconnect` cancels that
+retry. Once retries end the device remains available for manual reconnection.
+Read fresh handles from the new owner after every daemon restart.
 
 The optional v1 method `GetBluetoothIssue()` returns an array of zero or one
 unsigned integer (`au`). An empty result means no known problem. Codes are

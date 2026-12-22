@@ -272,7 +272,7 @@ impl View {
         let has_result = state
             .devices
             .iter()
-            .any(|d| d.transport == Transport::Bluetooth && !d.saved);
+            .any(|d| d.transport == Transport::Bluetooth);
         if state.discovering {
             self.bluetooth.detail.set_text(if has_result {
                 "Choose a controller and press Select to stop scanning."
@@ -286,6 +286,12 @@ impl View {
         {
             self.bluetooth.detail.set_text(if active.connected {
                 "Receiving controller input over Bluetooth."
+            } else if state
+                .devices
+                .iter()
+                .any(|d| d.saved && Some(d.id) == active.device_id)
+            {
+                "Wake the controller and check Bluetooth. Choose Disconnect to cancel."
             } else {
                 "Connecting and waiting for controller input…"
             });
@@ -294,7 +300,13 @@ impl View {
                 self.bluetooth
                     .detail
                     .set_text(model::bluetooth_recovery(issue));
-            } else if has_result && state.active.is_none() {
+            } else if matches!(controls.connection, Some(Action::Reconnect(_))) {
+                self.bluetooth.detail.set_text(
+                    "Wake the controller and choose Reconnect, or hold sync and scan again.",
+                );
+            } else if has_result
+                && matches!(controls.connection, Some(Action::Connect(id)) if state.devices.iter().any(|d| d.id == id && d.transport == Transport::Bluetooth))
+            {
                 self.bluetooth
                     .detail
                     .set_text("Controller selected. Choose Connect to start input.");

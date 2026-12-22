@@ -2,6 +2,8 @@
 //! fences late callbacks, and private addresses never become public handles.
 mod bluez;
 mod gatt;
+mod recovery;
+pub(crate) mod saved;
 
 use std::{
     sync::{Arc, Mutex},
@@ -43,6 +45,7 @@ struct Scan {
     deadline: Instant,
 }
 
+#[derive(Clone)]
 struct Candidate {
     address: Address,
     id: u64,
@@ -52,6 +55,11 @@ pub struct Discovery {
     adapter: Adapter,
     scan: Option<Scan>,
     attempt: Option<gatt::Attempt>,
+    saved: saved::Saved,
+    retry: Option<recovery::Retry>,
+    retries: usize,
+    ready_since: Option<Instant>,
+    sleeping: bool,
     failure: Option<Issue>,
     next: u64,
     candidates: Vec<Candidate>,
@@ -64,6 +72,11 @@ impl Default for Discovery {
             adapter: Err(Issue::Unavailable),
             scan: None,
             attempt: None,
+            saved: Default::default(),
+            retry: None,
+            retries: 0,
+            ready_since: None,
+            sleeping: false,
             failure: None,
             // USB allocates upward from one. Allocate downward independently.
             next: u64::MAX,
@@ -74,6 +87,10 @@ impl Default for Discovery {
 }
 
 impl Discovery {
+    pub fn disarm(&mut self) -> std::io::Result<()> {
+        self.saved.disarm()
+    }
+
     pub fn issue(&self) -> Option<Issue> {
         self.failure
             .or_else(|| self.adapter.as_ref().err().copied())
@@ -89,7 +106,7 @@ impl Discovery {
 }
 
 impl Playback {
-    fn remove_results(&mut self) {
+    fn clear_results(&mut self) {
         self.bluetooth.failure = None;
         self.current
             .devices
@@ -105,21 +122,31 @@ impl Playback {
         {
             return;
         }
+        if self.bluetooth.adapter != adapter {
+            self.set_adapter(adapter);
+            self.notify();
+        }
+    }
+
+    fn set_adapter(&mut self, adapter: Adapter) {
         let availability = match adapter {
             Ok(_) => Availability::Ready,
             Err(Issue::Denied) => Availability::PermissionDenied,
             Err(_) => Availability::Unavailable,
         };
         if self.bluetooth.adapter != adapter || self.current.bluetooth != availability {
-            self.remove_results();
+            self.clear_results();
+            self.show_saved();
             self.bluetooth.adapter = adapter;
             self.current.bluetooth = availability;
-            self.notify();
         }
     }
 
     pub fn start_discovery(&mut self) -> Result<(), ServiceError> {
         self.require_idle()?;
+        if self.bluetooth.sleeping {
+            return Err(ServiceError::Unavailable("system sleeping".into()));
+        }
         let adapter = self
             .bluetooth
             .adapter
@@ -128,7 +155,7 @@ impl Playback {
                 Issue::Denied => ServiceError::PermissionDenied("Bluetooth access denied".into()),
                 _ => ServiceError::Unavailable("Bluetooth LE adapter unavailable".into()),
             })?;
-        self.remove_results();
+        self.clear_results();
         self.bluetooth.next -= 1;
         self.bluetooth.scan = Some(Scan {
             adapter,
@@ -146,7 +173,7 @@ impl Playback {
             self.require_idle()?;
             return Err(ServiceError::InvalidState("no discovery running".into()));
         }
-        self.remove_results();
+        self.clear_results();
         self.finish_scan();
         Ok(())
     }
@@ -154,6 +181,7 @@ impl Playback {
     fn finish_scan(&mut self) {
         self.bluetooth.scan = None;
         self.current.discovering = false;
+        self.show_saved();
         self.notify();
         self.bluetooth.wake.notify_one();
     }
@@ -199,14 +227,20 @@ impl Playback {
                     return;
                 }
                 self.bluetooth.next -= 1;
-                let id = self.bluetooth.next;
+                let saved = self
+                    .bluetooth
+                    .saved
+                    .records
+                    .iter()
+                    .find(|r| r.address == address);
+                let id = saved.map_or(self.bluetooth.next, |r| r.id);
                 candidates.push(Candidate { address, id });
-                let number = token - id;
+                let number = token - self.bluetooth.next;
                 self.current.devices.push(Device {
                     id,
                     label: format!("Nintendo Switch 2 Pro Controller {number}"),
                     transport: Transport::Bluetooth,
-                    saved: false,
+                    saved: saved.is_some(),
                 });
             }
             Event::Removed(address) => {
@@ -222,14 +256,27 @@ impl Playback {
 }
 
 pub fn watch(state: Arc<Mutex<Playback>>, runtime: tokio::runtime::Runtime) {
-    runtime.block_on(run(&state, bluez::Bluez::default()));
+    runtime.block_on(async {
+        tokio::select! {
+            _ = run(&state, bluez::Bluez::default()) => (),
+            _ = recovery::watch_sleep(&state) => (),
+        }
+    });
     runtime.shutdown_timeout(Duration::from_millis(500));
 }
 
-async fn run(state: &Mutex<Playback>, mut backend: impl Backend) {
+async fn run(state: &Mutex<Playback>, backend: impl Backend) {
+    worker(state, backend, bluez::Connection::default).await;
+}
+
+async fn worker<L: gatt::Link>(
+    state: &Mutex<Playback>,
+    mut backend: impl Backend,
+    mut link: impl FnMut() -> L,
+) {
     let wake = state.lock().unwrap().bluetooth.wake.clone();
     loop {
-        let (scan, attempt) = {
+        let (scan, attempt, retry, sleeping) = {
             let service = state.lock().unwrap();
             if service.stopping() {
                 return;
@@ -237,10 +284,20 @@ async fn run(state: &Mutex<Playback>, mut backend: impl Backend) {
             (
                 service.bluetooth.scan.clone(),
                 service.bluetooth.attempt.clone(),
+                service.bluetooth.retry.clone(),
+                service.bluetooth.sleeping,
             )
         };
+        if sleeping {
+            wake.notified().await;
+            continue;
+        }
+        if let Some(retry) = retry {
+            recovery::retry(state, &mut backend, retry).await;
+            continue;
+        }
         if let Some(attempt) = attempt {
-            gatt::serve(state, &attempt, bluez::Connection::default()).await;
+            gatt::serve(state, &attempt, link()).await;
             continue;
         }
         if let Some(scan) = scan {
@@ -258,7 +315,8 @@ async fn run(state: &Mutex<Playback>, mut backend: impl Backend) {
             if service.scanning(scan.token) {
                 // Finish here without waking this worker again. Keep errors
                 // visible until the next scheduled adapter probe.
-                service.remove_results();
+                service.clear_results();
+                service.show_saved();
                 service.bluetooth.scan = None;
                 service.current.discovering = false;
                 match result {
