@@ -20,6 +20,9 @@ dpkg-deb -f current.deb Version Architecture X-Source-Revision
 dpkg --compare-versions "$(dpkg-deb -f previous.deb Version)" lt "$(dpkg-deb -f current.deb Version)"
 ```
 
+For physical handoffs, reconnect cycles and Steam comparisons, use the
+[sustained play test](PLAY.md).
+
 ## Fresh install and recovery
 
 1. Install with `sudo apt install ./current.deb`. Run `sudo apt-get check`

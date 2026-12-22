@@ -246,3 +246,49 @@ fn handoff_reuses_the_pad_and_requires_release_before_a_second_press() {
         ]
     );
 }
+
+#[test]
+fn held_press_survives_round_trip_without_retriggering_or_leaking_a_pad() {
+    for &start in Transport::ALL {
+        let other = match start {
+            Transport::Usb => Transport::Bluetooth,
+            Transport::Bluetooth => Transport::Usb,
+        };
+        let mut output = Gamepad::new(false);
+        let mut state = held();
+        state.active.as_mut().unwrap().transport = start;
+        state.input.left = (0, 0);
+        let down = [*KeyEvent::new(Key::BTN_EAST, 1)];
+        let up = [*KeyEvent::new(Key::BTN_EAST, 0)];
+        for _ in 0..10 {
+            let log = Log::default();
+            state.input.pressed.clear();
+            output
+                .update_with(&state, Some(false), || record(&log))
+                .unwrap();
+            let send = |output: &mut Gamepad, state: &Snapshot| {
+                output
+                    .update_with(state, Some(false), || panic!("second pad"))
+                    .unwrap()
+            };
+            state.input.pressed.push(Button::A);
+            send(&mut output, &state);
+            // Switch back before the user releases A. The second handoff
+            // must preserve the suppression even though output is neutral.
+            for transport in [other, start] {
+                output.handoff();
+                state.active.as_mut().unwrap().transport = transport;
+                send(&mut output, &state);
+                send(&mut output, &state);
+                assert_eq!(*log.lock().unwrap(), [down, up]);
+            }
+            state.input.pressed.clear();
+            send(&mut output, &state);
+            state.input.pressed.push(Button::A);
+            send(&mut output, &state);
+            send(&mut output, &Snapshot::default());
+            assert_eq!(*log.lock().unwrap(), [down, up, down, up]);
+            assert_eq!(Arc::strong_count(&log), 1);
+        }
+    }
+}
