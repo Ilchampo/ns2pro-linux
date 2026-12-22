@@ -7,6 +7,9 @@ input testing.
 
 ## What works today
 
+- [`ns2pro-ui`](crates/ns2pro-ui) is a GTK 4 connection manager. It shows
+  connection and power readings, lets you run simulations and enables device
+  actions as the service makes them available.
 - [`ns2pro-daemon`](crates/ns2pro-daemon) runs the USB and Bluetooth replay
   on the session bus, independently of any client. A
   [systemd user unit](systemd/ns2pro-daemon.service) is available.
@@ -27,7 +30,7 @@ input testing.
 - [`hid-descriptor`](crates/hid-descriptor) parses short and long HID report
   descriptor items, interprets global and local state, and reports malformed input.
 
-Live device access and the desktop app are still planned.
+Live device access and the input tester are still planned.
 Run `cargo test -p ns2pro-protocol --locked` to check the decoder against
 the fixtures without hardware.
 
@@ -41,7 +44,8 @@ Run these commands as root on a clean Debian system, or prefix each with
 ```sh
 apt-get update
 apt-get install -y --no-install-recommends \
-  ca-certificates git build-essential rustc cargo rustfmt rust-clippy dbus-daemon
+  ca-certificates git build-essential rustc cargo rustfmt rust-clippy dbus-daemon \
+  pkg-config libgtk-4-dev librsvg2-common adwaita-icon-theme fonts-cantarell xvfb xauth
 ```
 
 `dbus-daemon` supplies private buses for the client and daemon tests.
@@ -51,6 +55,7 @@ If Cargo cannot find the linker, check that `cc --version` works.
 
 These are development dependencies. There is no runtime package yet.
 The tests run without a controller, Bluetooth service or access to input devices.
+`xvfb` and `xauth` provide the isolated display for the GTK test.
 
 ### Check a fresh checkout
 
@@ -91,6 +96,27 @@ to start replay, inspect snapshots or install the optional user unit.
 To test the full lifecycle without installing a service or using your
 desktop bus, run `cargo test --locked -p ns2pro-daemon`.
 
+### Open the GTK connection manager
+
+With the daemon running, open another terminal in the same desktop session.
+
+```sh
+cargo run --locked -p ns2pro-ui
+```
+
+Choose **USB replay** or **Bluetooth replay** to watch the simulated connection,
+battery change, disconnect and reconnect. Closing the window leaves the daemon
+running. If the service stops, the window clears its readings and retries
+automatically.
+
+The current daemon only offers simulation. With a live backend, connect by
+USB-C data cable or hold the controller's sync button and choose **Scan
+Bluetooth**. Stop the scan, select a controller, then choose **Connect** or
+**Reconnect**. **Forget** asks you to confirm removing a saved pairing.
+
+Use Tab and Shift+Tab to move between controls, arrows to select a controller,
+and Space or Enter to activate a button. Hold Alt to show keyboard shortcuts.
+
 ### Run the CI checks
 
 [Rust CI](.github/workflows/ci.yml) runs these checks in a Debian 13 amd64
@@ -101,6 +127,8 @@ CI also runs the replay above as the unprivileged `nobody` user.
 ```sh
 cargo fmt --all -- --check
 cargo test --workspace --all-targets --all-features --locked
+dbus-run-session -- xvfb-run -a env GTK_A11Y=none GSK_RENDERER=cairo G_DEBUG=fatal-warnings \
+  cargo test --locked -p ns2pro-ui -- --ignored
 cargo test --workspace --doc --all-features --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 ```

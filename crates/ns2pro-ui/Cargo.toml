@@ -1,0 +1,13 @@
+[package]
+name = "ns2pro-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.85"
+publish = false
+description = "GTK 4 connection manager for NS2Pro Linux"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.10", features = ["v4_10"] }
+ns2pro-dbus = { path = "../ns2pro-dbus" }
+zbus = { version = "5", default-features = false, features = ["async-io"] }
