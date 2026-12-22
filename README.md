@@ -7,6 +7,8 @@ input testing.
 
 ## What works today
 
+- [`ns2pro-replay`](crates/ns2pro-replay) runs a complete simulated controller
+  session over both USB and Bluetooth LE from the command line.
 - [`ns2pro-protocol`](crates/ns2pro-protocol) decodes USB reports and Bluetooth
   LE notifications into button, D-pad, stick and battery readings. Its tests
   use synthetic inputs for both the common and Pro Controller layouts.
@@ -54,11 +56,31 @@ cd ns2pro-linux
 cargo build --workspace --locked
 ```
 
+### Replay a controller session
+
+From the repository root, run this as your regular user.
+
+```sh
+cargo run --locked -p ns2pro-replay
+```
+
+For each transport, the replay feeds synthetic packets through the decoder
+and controller model. Watch A stay down as the left stick moves right and the
+battery drops from 6/9 to 5/9. A malformed packet is rejected. Disconnecting
+then releases A, centers the stick and clears the battery reading. The replay
+reconnects, simulates a timeout during another press, and reconnects once more
+before the final disconnect.
+
+The command checks the full controller state after every step and exits with
+a nonzero status on a mismatch. It prints a trace to the terminal, needs no
+USB device, Bluetooth service or `/dev/uinput`, and sends no input to games.
+
 ### Run the CI checks
 
 [Rust CI](.github/workflows/ci.yml) runs these checks in a Debian 13 amd64
 container on pull requests and pushes to `main`. Documentation tests run
 separately because `--all-targets` skips them. Clippy warnings fail the check.
+CI also runs the replay above as the unprivileged `nobody` user.
 
 ```sh
 cargo fmt --all -- --check

@@ -1,0 +1,12 @@
+[package]
+name = "ns2pro-replay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Hardware-free Switch 2 Pro Controller session replay"
+
+[dependencies]
+ns2pro-core = { path = "../ns2pro-core" }
+ns2pro-fixtures = { path = "../ns2pro-fixtures" }
+ns2pro-protocol = { path = "../ns2pro-protocol" }
