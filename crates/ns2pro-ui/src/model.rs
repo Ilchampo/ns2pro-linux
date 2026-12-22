@@ -1,0 +1,154 @@
+use ns2pro_dbus::{
+    Availability, ControllerProxy, Device, ServiceError, Snapshot, Source, Transport,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Discover,
+    StopDiscovery,
+    Connect(u64),
+    Reconnect(u64),
+    Disconnect,
+    Forget(u64),
+    Replay(Transport),
+    StopReplay,
+}
+
+impl Action {
+    pub async fn send(self, service: &ControllerProxy<'_>) -> Result<(), ServiceError> {
+        match self {
+            Self::Discover => service.start_discovery().await,
+            Self::StopDiscovery => service.stop_discovery().await,
+            Self::Connect(id) => service.connect(id).await,
+            Self::Reconnect(id) => service.reconnect(id).await,
+            Self::Disconnect => service.disconnect().await,
+            Self::Forget(id) => service.forget(id).await,
+            Self::Replay(transport) => service.start_simulation(transport).await,
+            Self::StopReplay => service.stop_simulation().await,
+        }
+    }
+}
+
+pub fn error_message(error: ServiceError) -> &'static str {
+    match error {
+        ServiceError::PermissionDenied(_) => {
+            "Permission denied. Check your account’s device permissions."
+        }
+        ServiceError::Unavailable(_) => "Device unavailable. Check the connection and try again.",
+        ServiceError::Unsupported(_) => "This connection does not support that action.",
+        ServiceError::UnknownDevice(_) => "Controller no longer available. Scan again.",
+        ServiceError::Busy(_) => "Another operation is in progress. Try again shortly.",
+        ServiceError::InvalidState(_) => {
+            "The controller state changed. Check the current connection."
+        }
+        ServiceError::Failed(_) | ServiceError::Bus(_) => {
+            "The service could not complete the request."
+        }
+    }
+}
+
+pub fn transport_name(transport: Transport) -> &'static str {
+    match transport {
+        Transport::Usb => "USB",
+        Transport::Bluetooth => "Bluetooth",
+    }
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Controls {
+    pub discovery: Option<Action>,
+    pub connection: Option<Action>,
+    pub forget: Option<Action>,
+    pub can_replay: bool,
+    pub replaying: bool,
+}
+
+pub fn controls(state: &Snapshot, selected: Option<&Device>) -> Controls {
+    let mut controls = Controls::default();
+    if state.source == Source::Replay {
+        controls.replaying = true;
+    } else if state.active.is_some() {
+        controls.connection = Some(Action::Disconnect);
+    } else if state.discovering {
+        controls.discovery = Some(Action::StopDiscovery);
+    } else {
+        controls.can_replay = true;
+        if state.bluetooth == Availability::Ready {
+            controls.discovery = Some(Action::Discover);
+        }
+        if let Some(device) = selected {
+            match device.transport {
+                Transport::Usb if state.usb == Availability::Ready => {
+                    controls.connection = Some(Action::Connect(device.id));
+                }
+                Transport::Bluetooth if state.bluetooth == Availability::Ready => {
+                    if device.saved {
+                        controls.connection = Some(Action::Reconnect(device.id));
+                        controls.forget = Some(Action::Forget(device.id));
+                    } else {
+                        controls.connection = Some(Action::Connect(device.id));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    controls
+}
+
+pub fn status(state: &Snapshot) -> &'static str {
+    match &state.active {
+        None => "Disconnected",
+        Some(active) if active.connected => "Connected",
+        Some(active)
+            if state
+                .devices
+                .iter()
+                .any(|d| Some(d.id) == active.device_id && d.saved) =>
+        {
+            "Reconnecting…"
+        }
+        Some(_) => "Connecting…",
+    }
+}
+
+pub fn battery(state: &Snapshot) -> (String, f64) {
+    if !state.active.as_ref().is_some_and(|a| a.connected) {
+        return ("Battery unavailable".into(), 0.0);
+    }
+    let input = &state.input;
+    let charging = match input.charging {
+        Some(true) => "Charging",
+        Some(false) => "Not charging",
+        None => "Charging unknown",
+    };
+    let (level, fraction) = match input.level {
+        Some((remaining, total)) if total > 0 && remaining <= total => (
+            format!("{remaining}/{total}"),
+            f64::from(remaining) / f64::from(total),
+        ),
+        _ => ("unknown".into(), 0.0),
+    };
+    (format!("Battery {level}  ·  {charging}"), fraction)
+}
+
+pub fn guidance(transport: Transport, availability: Availability) -> &'static str {
+    match (transport, availability) {
+        (Transport::Usb, Availability::Ready) => "Connect the controller with a USB-C data cable.",
+        (Transport::Usb, Availability::PermissionDenied) => {
+            "Access denied. Check USB device permissions and reconnect."
+        }
+        (Transport::Usb, Availability::Unavailable) => {
+            "Use a USB-C data cable. A charge-only cable won’t work."
+        }
+        (Transport::Bluetooth, Availability::Ready) => {
+            "Hold the sync button until the lights flash, then scan."
+        }
+        (Transport::Bluetooth, Availability::PermissionDenied) => {
+            "Access denied. Check Bluetooth permissions for your account."
+        }
+        (Transport::Bluetooth, Availability::Unavailable) => {
+            "Turn on Bluetooth and check that your adapter and BlueZ are running."
+        }
+    }
+}

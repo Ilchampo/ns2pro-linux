@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="480" height="300" viewBox="0 0 240 150">
+  <defs>
+    <linearGradient id="shell" x2="0.2" y2="1">
+      <stop stop-color="#55627b"/><stop offset=".45" stop-color="#30394e"/><stop offset="1" stop-color="#161d31"/>
+    </linearGradient>
+    <radialGradient id="rubber" cx=".4" cy=".25" r=".78">
+      <stop stop-color="#46536b"/><stop offset="1" stop-color="#192133"/>
+    </radialGradient>
+    <path id="body" d="M62 22Q120 27 178 22C200 20 210 34 218 57C229 91 235 127 218 132Q200 139 178 108L158 93H82L62 108Q40 139 22 132C5 127 11 91 22 57C30 34 40 20 62 22Z"/>
+    <g id="stick">
+      <circle r="20" fill="#090e20" stroke="#647189" stroke-width="1.4"/>
+      <circle r="17" fill="none" stroke="#61e7d1" stroke-width="2"/>
+      <circle r="13.5" fill="url(#rubber)" stroke="#59647a"/>
+      <circle r="10" fill="none" stroke="#101726" stroke-width="1.5"/>
+    </g>
+    <circle id="key" r="7.4" fill="#121a2e" stroke="#63718a" stroke-width="1.2"/>
+  </defs>
+  <g transform="rotate(-9 120 75)">
+    <use xlink:href="#body" y="9" fill="#071127" opacity=".45"/>
+    <path d="M33 36Q36 9 79 17L81 31M207 36Q204 9 161 17L159 31" fill="#10172b" stroke="#8993ab" stroke-width="1.5"/>
+    <use xlink:href="#body" y="4" fill="#0c1429"/>
+    <use xlink:href="#body" fill="url(#shell)" stroke="#8797b0" stroke-width="1.2"/>
+    <path d="M25 66L47 79L71 98M215 66L193 79L169 98" fill="none" stroke="#161d31" stroke-width="1.6"/>
+    <use xlink:href="#stick" x="56" y="52"/>
+    <use xlink:href="#stick" x="154" y="82"/>
+    <path d="M80 67h10v10h10v10H90v10H80V87H70V77H80Z" fill="#11192a" stroke="#65728a" stroke-linejoin="round"/>
+    <path d="M89 43h9m44 0h9m-4.5-4.5v9" stroke="#c3cddb" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="120" cy="56" r="6" fill="#161f30" stroke="#97a5bd"/>
+    <rect x="113" y="81" width="14" height="2" rx="1" fill="#54ead0"/>
+    <use xlink:href="#key" x="185" y="36"/><use xlink:href="#key" x="185" y="68"/>
+    <use xlink:href="#key" x="169" y="52"/><use xlink:href="#key" x="201" y="52"/>
+    <g fill="#d4deeb" font-family="sans-serif" font-size="8" font-weight="bold" text-anchor="middle">
+      <text x="185" y="39">X</text><text x="185" y="71">B</text>
+      <text x="169" y="55">Y</text><text x="201" y="55">A</text>
+    </g>
+  </g>
+</svg>

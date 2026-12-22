@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     container: debian:13-slim
     timeout-minutes: 15
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - name: Install Debian build tools
         env:
@@ -22,7 +24,8 @@ jobs:
           test "$(dpkg --print-architecture)" = amd64
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates git build-essential rustc cargo rustfmt rust-clippy dbus-daemon
+            ca-certificates git build-essential rustc cargo rustfmt rust-clippy dbus-daemon \
+            pkg-config libgtk-4-dev librsvg2-common adwaita-icon-theme fonts-cantarell xvfb xauth
           rustc --version
           cargo --version
           cargo fmt --version
@@ -37,6 +40,13 @@ jobs:
 
       - name: Test all targets
         run: cargo test --workspace --all-targets --all-features --locked
+
+      - name: Exercise the GTK window on a private bus and virtual display
+        env:
+          GSK_RENDERER: cairo
+          GTK_A11Y: none
+          G_DEBUG: fatal-warnings
+        run: dbus-run-session -- xvfb-run -a cargo test --locked -p ns2pro-ui -- --ignored
 
       - name: Replay USB and Bluetooth as an unprivileged user
         run: |
