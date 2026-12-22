@@ -1,0 +1,53 @@
+#!/bin/bash
+# Inspect a verified Debian package on Ubuntu. No installation or bus activation.
+set -euo pipefail
+export LC_ALL=C
+fail() { echo "$*" >&2; exit 1; }
+[[ $# == 1 ]] || fail "Usage: ubuntu-preflight PACKAGE.deb"
+(( EUID != 0 )) || fail "Run as the desktop user."
+# shellcheck disable=SC1091
+. /etc/os-release
+[[ $ID == ubuntu && $VERSION_ID == 26.04 && $(dpkg --print-architecture) == amd64 ]] ||
+    fail "This rehearsal targets Ubuntu 26.04 LTS amd64."
+deb=$(realpath -- "$1")
+[[ -r $deb && $deb == *.deb && -f $deb ]] || fail "Expected a readable .deb"
+[[ $(dpkg-deb -f "$deb" Package) == ns2pro-linux &&
+   $(dpkg-deb -f "$deb" Architecture) == amd64 ]] || fail "Unexpected package or architecture."
+version=$(dpkg-deb -f "$deb" Version)
+revision=$(dpkg-deb -f "$deb" X-Source-Revision)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(~preview[0-9]+\+[0-9]+)?$ &&
+   $revision =~ ^[0-9a-f]{40}$ ]] || fail "Unexpected version or source revision."
+digest=$(sha256sum < "$deb")
+echo "Distribution: $PRETTY_NAME amd64"
+echo "Kernel: $(uname -r)"
+case ${XDG_SESSION_TYPE:-} in
+    wayland|x11) echo "Session: $XDG_SESSION_TYPE" ;;
+    *) echo "Session: check the desktop manually" ;;
+esac
+for package in gnome-shell ubuntu-desktop bluez libgtk-4-1 systemd udev libsdl2-tests ns2pro-linux; do
+    if [[ $(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null) == installed ]]; then
+        dpkg-query -W -f='${Package} ${Version}\n' "$package"
+    else
+        echo "$package not installed"
+    fi
+done
+echo "Candidate: $version"
+echo "Revision: $revision"
+echo "SHA-256: ${digest%% *}"
+if [[ $version == *~preview* ]]; then
+    echo "PREVIEW ONLY. Repeat all checks with the published release."
+fi
+if [[ $(dpkg-query -W -f='${db:Status-Status}' ns2pro-linux 2>/dev/null) == installed ]]; then
+    installed=$(dpkg-query -W -f='${Version}' ns2pro-linux)
+    dpkg --compare-versions "$installed" le "$version" || fail "Candidate would downgrade the package."
+    if [[ $installed == "$version" ]]; then
+        grep -Fxq "Source-Revision: $revision" /usr/share/doc/ns2pro-linux/BUILD-INFO ||
+            fail "Installed version matches but the build record differs or is missing."
+        echo "Already installed. Use a clean snapshot for a fresh dependency test."
+    fi
+fi
+# Never forward repository URLs, user paths or the full local package list.
+if ! apt-get -s --no-remove install "$deb" >/dev/null 2>&1; then
+    fail "APT simulation failed. Inspect apt-get -s --no-remove install locally."
+fi
+echo "APT simulation succeeded with removals disallowed."
