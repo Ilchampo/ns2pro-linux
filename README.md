@@ -7,6 +7,9 @@ input testing.
 
 ## What works today
 
+- [`ns2pro-daemon`](crates/ns2pro-daemon) runs the USB and Bluetooth replay
+  on the session bus, independently of any client. A
+  [systemd user unit](systemd/ns2pro-daemon.service) is available.
 - [`ns2pro-dbus`](crates/ns2pro-dbus) defines the session D-Bus API and
   async Rust client. Its tests run a temporary service on a private bus.
 - [`ns2pro-replay`](crates/ns2pro-replay) runs a complete simulated controller
@@ -24,7 +27,7 @@ input testing.
 - [`hid-descriptor`](crates/hid-descriptor) parses short and long HID report
   descriptor items, interprets global and local state, and reports malformed input.
 
-Live device access, the daemon and the desktop app are still planned.
+Live device access and the desktop app are still planned.
 Run `cargo test -p ns2pro-protocol --locked` to check the decoder against
 the fixtures without hardware.
 
@@ -41,8 +44,8 @@ apt-get install -y --no-install-recommends \
   ca-certificates git build-essential rustc cargo rustfmt rust-clippy dbus-daemon
 ```
 
-`dbus-daemon` supplies the private bus for `cargo test --locked -p ns2pro-dbus`.
-The test starts and stops its own bus without using the desktop session.
+`dbus-daemon` supplies private buses for the client and daemon tests.
+The tests start and stop their own buses without using the desktop session.
 `build-essential` provides the C toolchain Rust uses to link the test binaries.
 If Cargo cannot find the linker, check that `cc --version` works.
 
@@ -78,6 +81,15 @@ before the final disconnect.
 The command checks the full controller state after every step and exits with
 a nonzero status on a mismatch. It prints a trace to the terminal, needs no
 USB device, Bluetooth service or `/dev/uinput`, and sends no input to games.
+
+### Run the per-user daemon
+
+Run `cargo run --locked -p ns2pro-daemon` in a desktop terminal. It starts
+idle. In a second terminal, use the [daemon instructions](crates/ns2pro-daemon)
+to start replay, inspect snapshots or install the optional user unit.
+
+To test the full lifecycle without installing a service or using your
+desktop bus, run `cargo test --locked -p ns2pro-daemon`.
 
 ### Run the CI checks
 
