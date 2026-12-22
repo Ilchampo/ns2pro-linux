@@ -16,18 +16,36 @@ fi
 revision=$(git rev-parse HEAD)
 SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
 export SOURCE_DATE_EPOCH
-out="$PWD/target/preview"
+target="$PWD/target"
 CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
 export CARGO_TARGET_DIR
-mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 git archive "$revision" | tar -x -C "$work"
 cd "$work"
+version=$(dpkg-parsechangelog -lpackaging/debian/changelog -SVersion)
+if [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+~preview[0-9]+$ ]]; then
+    channel=preview
+    version+="+$SOURCE_DATE_EPOCH"
+elif [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    channel=stable
+    for package in ns2pro-daemon ns2pro-ui; do
+        id=$(cargo pkgid --locked -p "$package")
+        [[ ${id##*#} == "$version" ]] || { echo "Version mismatch for $package" >&2; exit 1; }
+    done
+    if grep -Ei '^(Description:|# ).*preview|validation (is )?pending' packaging/debian/control packaging/README.md; then
+        echo "Update the package description and installed guide before release." >&2
+        exit 1
+    fi
+else
+    echo "Unexpected Debian changelog version." >&2
+    exit 1
+fi
+out="$target/$channel"
+mkdir -p "$out"
 cargo build --locked --release -p ns2pro-daemon -p ns2pro-ui
 
 cd packaging
-version="$(dpkg-parsechangelog -SVersion)+$SOURCE_DATE_EPOCH"
 file="ns2pro-linux_${version}_amd64.deb"
 root=debian/ns2pro-linux
 doc=$root/usr/share/doc/ns2pro-linux
@@ -50,8 +68,11 @@ install -Dm644 ../udev/70-ns2pro.rules -t "$root/usr/lib/udev/rules.d"
 install -Dm644 ../udev/optional/71-ns2pro-uinput.rules -t "$doc/examples"
 install -m644 ../LICENSE "$doc/copyright"
 install -m644 README.md "$doc/README.md"
-printf 'Version: %s\nSource-Revision: %s\nHardware validation pending\n' \
+printf 'Version: %s\nSource-Revision: %s\n' \
     "$version" "$revision" > "$doc/BUILD-INFO"
+if [[ $channel == preview ]]; then
+    echo "Hardware validation pending" >> "$doc/BUILD-INFO"
+fi
 gzip -n -9 -c debian/changelog > "$doc/changelog.gz"
 
 install -d -m755 "$root/DEBIAN"
@@ -60,5 +81,5 @@ dpkg-gencontrol -P"$root" -v"$version" -DX-Source-Revision="$revision"
 dpkg-deb --root-owner-group --build "$root" "$out/$file"
 cd "$out"
 sha256sum "$file" > "$file.sha256"
-cat "$file.sha256"
+"$work/packaging/verify-deb" "$version" "$revision"
 dpkg-deb --field "$file" X-Source-Revision Depends

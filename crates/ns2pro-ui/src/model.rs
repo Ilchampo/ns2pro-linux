@@ -142,6 +142,11 @@ pub fn battery(state: &Snapshot) -> (String, f64) {
         return ("Battery unavailable".into(), 0.0);
     }
     let input = &state.input;
+    let power = match input.external_power {
+        Some(true) => "External power",
+        Some(false) => "On battery",
+        None => "Power source unknown",
+    };
     let charging = match input.charging {
         Some(true) => "Charging",
         Some(false) => "Not charging",
@@ -154,7 +159,10 @@ pub fn battery(state: &Snapshot) -> (String, f64) {
         ),
         _ => ("unknown".into(), 0.0),
     };
-    (format!("Battery {level}  ·  {charging}"), fraction)
+    (
+        format!("Battery {level}  ·  {power}  ·  {charging}"),
+        fraction,
+    )
 }
 
 pub fn guidance(transport: Transport, availability: Availability) -> &'static str {
