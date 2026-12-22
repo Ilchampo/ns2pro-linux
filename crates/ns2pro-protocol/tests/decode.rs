@@ -97,6 +97,17 @@ fn multiple_held_buttons_and_diagonals_survive_both_layouts() {
     assert_eq!(usb.dpad, ble.dpad);
 }
 
+// Send identical synthetic telemetry through both transport entry points.
+// Only USB includes the leading report ID.
+fn decode_power(id: u8, uuid: &str, data: &[u8; 63]) -> Result<Power, DecodeError> {
+    let mut usb = [0; 64];
+    usb[0] = id;
+    usb[1..].copy_from_slice(data);
+    let result = decode_ble(uuid, data).map(|report| report.power);
+    assert_eq!(decode_usb(&usb).map(|report| report.power), result);
+    result
+}
+
 #[test]
 fn common_power_keeps_voltage_and_never_guesses_a_level() {
     let mut data = [0; 63];
@@ -104,7 +115,7 @@ fn common_power_keeps_voltage_and_never_guesses_a_level() {
     for (code, charging) in [(0x34, Some(true)), (0x20, Some(false)), (0xff, None)] {
         data[33] = code;
         assert_eq!(
-            decode_ble(COMMON_UUID, &data).unwrap().power,
+            decode_power(0x05, COMMON_UUID, &data).unwrap(),
             Power {
                 voltage_mv: Some(3850),
                 charging,
@@ -119,13 +130,13 @@ fn pro_power_keeps_the_scale_and_flags_independent() {
     let mut data = [0; 63];
     for byte in 0u8..=255 {
         data[1] = byte;
-        let result = decode_ble(PRO_UUID, &data);
+        let result = decode_power(0x09, PRO_UUID, &data);
         let level = (byte >> 2) & 15;
         if level > 9 {
             assert_eq!(result, Err(DecodeError::InvalidBatteryLevel(level)));
             continue;
         }
-        let power = result.unwrap().power;
+        let power = result.unwrap();
         let reading = power.level.unwrap();
         assert_eq!((reading.remaining(), reading.capacity()), (level, 9));
         assert_eq!(power.voltage_mv, None);

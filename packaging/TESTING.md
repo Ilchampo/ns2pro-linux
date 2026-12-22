@@ -38,6 +38,8 @@ dpkg --compare-versions "$(dpkg-deb -f previous.deb Version)" lt "$(dpkg-deb -f 
 4. Sign out of the desktop and sign in again. Open the app and repeat
    the replays and running check.
 
+For live readings on both transports, follow the [battery and charging test](BATTERY.md).
+
 ## Upgrade, removal and reinstall
 
 Restore the clean snapshot. Install `./previous.deb` with APT. In the new
