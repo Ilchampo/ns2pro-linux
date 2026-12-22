@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=NS2Pro Linux
+Comment=Manage a Switch 2 Pro Controller or try the demo (preview)
+Exec=ns2pro-ui
+Icon=io.github.Ilchampo.NS2Pro
+Terminal=false
+Categories=Utility;GTK;
+Keywords=gamepad;controller;Bluetooth;USB;
+StartupNotify=true

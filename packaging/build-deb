@@ -1,0 +1,64 @@
+#!/bin/bash
+# Build the committed sources only. Run as a normal user on Debian 13.
+set -euo pipefail
+umask 022
+cd "$(git rev-parse --show-toplevel)"
+if ! grep -qx 'VERSION_CODENAME=trixie' /etc/os-release ||
+   [[ $(dpkg --print-architecture) != amd64 ]]; then
+    echo "Use a Debian 13 amd64 build environment." >&2
+    exit 1
+fi
+status=$(git status --porcelain)
+if [[ -n $status ]]; then
+    echo "Commit changes or use a clean checkout before packaging." >&2
+    exit 1
+fi
+revision=$(git rev-parse HEAD)
+SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
+export SOURCE_DATE_EPOCH
+out="$PWD/target/preview"
+CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
+export CARGO_TARGET_DIR
+mkdir -p "$out"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+git archive "$revision" | tar -x -C "$work"
+cd "$work"
+cargo build --locked --release -p ns2pro-daemon -p ns2pro-ui
+
+cd packaging
+version="$(dpkg-parsechangelog -SVersion)+$SOURCE_DATE_EPOCH"
+file="ns2pro-linux_${version}_amd64.deb"
+root=debian/ns2pro-linux
+doc=$root/usr/share/doc/ns2pro-linux
+app=io.github.Ilchampo.NS2Pro
+desktop-file-validate "$app.desktop"
+udevadm verify --resolve-names=never ../udev/*.rules ../udev/optional/*.rules
+
+for binary in ns2pro-daemon ns2pro-ui; do
+    install -Dm755 "$CARGO_TARGET_DIR/release/$binary" "$root/usr/bin/$binary"
+    strip --strip-unneeded "$root/usr/bin/$binary"
+done
+install -Dm644 "$app.desktop" -t "$root/usr/share/applications"
+install -Dm644 "$app.svg" -t "$root/usr/share/icons/hicolor/scalable/apps"
+install -Dm644 "${app}1.service" -t "$root/usr/share/dbus-1/services"
+unit=ns2pro-daemon.service
+install -Dm644 "../systemd/$unit" -t "$root/usr/lib/systemd/user"
+sed -i 's|^ExecStart=%h/.local/bin/|ExecStart=/usr/bin/|' "$root/usr/lib/systemd/user/$unit"
+grep -qx 'ExecStart=/usr/bin/ns2pro-daemon' "$root/usr/lib/systemd/user/$unit"
+install -Dm644 ../udev/70-ns2pro.rules -t "$root/usr/lib/udev/rules.d"
+install -Dm644 ../udev/optional/71-ns2pro-uinput.rules -t "$doc/examples"
+install -m644 ../LICENSE "$doc/copyright"
+install -m644 README.md "$doc/README.md"
+printf 'Version: %s\nSource-Revision: %s\nHardware validation pending\n' \
+    "$version" "$revision" > "$doc/BUILD-INFO"
+gzip -n -9 -c debian/changelog > "$doc/changelog.gz"
+
+install -d -m755 "$root/DEBIAN"
+dpkg-shlibdeps "$root"/usr/bin/*
+dpkg-gencontrol -P"$root" -v"$version" -DX-Source-Revision="$revision"
+dpkg-deb --root-owner-group --build "$root" "$out/$file"
+cd "$out"
+sha256sum "$file" > "$file.sha256"
+cat "$file.sha256"
+dpkg-deb --field "$file" X-Source-Revision Depends

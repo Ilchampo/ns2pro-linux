@@ -194,9 +194,20 @@ impl Manager {
     }
 
     async fn watch(self: Rc<Self>) {
+        let mut first_open = true;
         loop {
             let open = async {
                 let bus = zbus::Connection::session().await?;
+                // Only the window requests activation. Respect an explicit stop
+                // during this session and keep source builds usable without a
+                // D-Bus service file.
+                if first_open {
+                    first_open = false;
+                    let dbus = zbus::fdo::DBusProxy::new(&bus).await?;
+                    let name =
+                        zbus::names::WellKnownName::from_static_str_unchecked(ns2pro_dbus::SERVICE);
+                    let _ = dbus.start_service_by_name(name, 0).await;
+                }
                 Subscription::open(&bus).await
             };
             if let Ok(Ok((mut subscription, initial))) =

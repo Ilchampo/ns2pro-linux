@@ -5,6 +5,14 @@ NS2Pro Linux is a Rust project for the Nintendo Switch 2 Pro Controller on
 for USB and Bluetooth gameplay, connection management, battery status and live
 input testing.
 
+## Debian 13 amd64 preview
+
+[Download, verify and install the preview](packaging/README.md) or build a
+versioned `.deb` with `./packaging/build-deb` from a clean checkout.
+Open **NS2Pro Linux** from the desktop and choose a replay under **Demo**.
+No controller or build tools are required to run the packaged demo.
+Physical controller validation is pending.
+
 ## What works today
 
 - [`ns2pro-ui`](crates/ns2pro-ui) is a GTK 4 connection manager and input
@@ -58,7 +66,8 @@ The tests start and stop their own buses without using the desktop session.
 `build-essential` provides the C toolchain Rust uses to link the test binaries.
 If Cargo cannot find the linker, check that `cc --version` works.
 
-These are development dependencies. There is no runtime package yet.
+These are development dependencies. The [preview package](packaging/README.md)
+declares its own runtime dependencies.
 The tests run without a controller, Bluetooth service or access to input devices.
 `xvfb` and `xauth` provide the isolated display for the GTK test.
 
@@ -169,6 +178,9 @@ tap shorter than a screen refresh and clears on disconnect or service loss.
 container on pull requests and pushes to `main`. Documentation tests run
 separately because `--all-targets` skips them. Clippy warnings fail the check.
 CI also runs the replay above as the unprivileged `nobody` user.
+A separate job builds the preview, checks the checksum and source revision,
+installs it in a fresh Debian container and drives both demos through the
+desktop launcher before uploading the package and checksum.
 
 ```sh
 cargo fmt --all -- --check

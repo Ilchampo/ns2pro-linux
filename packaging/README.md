@@ -1,0 +1,75 @@
+# Debian 13 amd64 preview
+
+**Physical controller validation is pending.** The desktop app and demo
+are available for testing. USB and Bluetooth gameplay remain experimental.
+
+## Install and try the demo
+
+Download the **debian-13-amd64-preview** artifact from a successful
+[main workflow run](https://github.com/Ilchampo/ns2pro-linux/actions/workflows/ci.yml?query=branch%3Amain).
+Extract the ZIP into an empty directory and open a terminal there. Check
+that the source revision matches the full commit of that run. The SHA-256
+file checks the package bytes for corruption. Obtain both from a trusted run.
+
+```sh
+sha256sum -c *.deb.sha256
+dpkg-deb --field ./*.deb Version X-Source-Revision Depends
+sudo apt install ./*.deb
+```
+
+Stop if verification fails. APT installs the declared dependencies. No
+compiler, Rust installation or checkout is needed on the destination.
+Use a local desktop account. If you installed a development copy in
+`~/.config/systemd/user/`, disable it and move that unit aside first, as
+it overrides the packaged unit. After installation, sign out and back in
+or run `systemctl --user daemon-reload` as the desktop user.
+
+Open **NS2Pro Linux** in the applications menu. The window asks the session
+bus to start `ns2pro-daemon.service` on demand. No login autostart is needed.
+Without a controller, select **USB replay** or **Bluetooth replay** under
+**Demo**. Look for **SIMULATED** and open **Input tester** to see the
+buttons and sticks. The demo creates no virtual device. **Stop replay**
+returns to live mode. Closing the window leaves the daemon running.
+
+Run `ns2pro-daemon --diagnostics` in the same session to check the package,
+kernel, BlueZ and transport status. The installed source revision is in
+`/usr/share/doc/ns2pro-linux/BUILD-INFO`.
+
+## Runtime and access
+
+This package targets Debian 13 amd64 with a systemd user session. It uses
+GTK 4, libusb, D-Bus and the libraries listed by `dpkg-deb` above. BlueZ,
+udev, dbus-user-session, systemd, the Adwaita icon theme and the SVG loader
+are explicit dependencies. Demo playback needs neither a Bluetooth adapter
+nor a running BlueZ service.
+
+The package installs the model-specific controller rule. Reconnect the
+controller after installation. No user is added to a group. Native input
+needs no virtual output access. If fallback is required, read the
+[access guide](https://github.com/Ilchampo/ns2pro-linux/blob/main/udev/README.md)
+before granting input injection. The optional rule is an inactive example
+in `/usr/share/doc/ns2pro-linux/examples/`. Use that path in place of the
+repository copy. Never run the desktop app or daemon as root.
+
+## Build from a clean checkout
+
+On a Debian 13 amd64 build system, install the build dependencies, then run
+the builder as your ordinary user. The first build downloads locked crates.
+
+```sh
+sudo apt update
+sudo apt install --no-install-recommends ca-certificates git build-essential \
+  cargo rustc pkg-config libdbus-1-dev libgtk-4-dev libusb-1.0-0-dev \
+  desktop-file-utils udev
+git clone https://github.com/Ilchampo/ns2pro-linux.git
+cd ns2pro-linux
+./packaging/build-deb
+```
+
+The script packages a Git archive of HEAD, builds both release binaries
+with `Cargo.lock`, checks the desktop entry and rules, and uses
+`dpkg-shlibdeps` to determine library requirements. The preview version in
+`packaging/debian/changelog` is followed by the commit timestamp in seconds.
+Find the versioned package and matching checksum in `target/preview/`.
+Use the matching pair from the intended revision if that directory contains
+multiple builds. The install commands above assume a single pair.

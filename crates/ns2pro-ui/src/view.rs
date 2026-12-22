@@ -173,7 +173,7 @@ impl View {
 
         let replay = row();
         replay.add_css_class("group");
-        let title = label("Simulation", "heading");
+        let title = label("Demo", "heading");
         title.set_hexpand(true);
         replay.append(&title);
         let play_usb = Button::with_mnemonic("_USB replay");
@@ -336,9 +336,9 @@ impl View {
         } else if state.usb == Availability::Unavailable
             && state.bluetooth == Availability::Unavailable
         {
-            "Live input is unavailable. Try a simulation below."
+            "Live input is unavailable. Try the demo below."
         } else {
-            "No controllers found. Connect by USB or scan for Bluetooth."
+            "No controllers found. Connect by USB, scan for Bluetooth or try the demo."
         });
         self.devices.set_visible(!state.devices.is_empty());
         self.devices
