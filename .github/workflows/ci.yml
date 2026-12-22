@@ -83,10 +83,11 @@ jobs:
             runuser -u builder -- ./packaging/build-deb
           '
 
-      - name: Verify and install on a fresh runtime, then launch both demos
+      - name: Test install, demos, removal, reinstall and purge on a fresh runtime
         run: |
           docker run --rm -v "$PWD/target/preview:/preview:ro" -w /preview \
             -v "$PWD/packaging/test-desktop.py:/test-desktop.py:ro" \
+            -v "$PWD/packaging/check-package:/check-package:ro" \
             -e GITHUB_SHA debian:13-slim bash -ec '
               sha256sum -c *.deb.sha256
               test "$(dpkg-deb -f ./*.deb X-Source-Revision)" = "$GITHUB_SHA"
@@ -96,8 +97,18 @@ jobs:
               apt-get install -y --no-install-recommends xvfb xauth python3-pyatspi \
                 libglib2.0-bin at-spi2-core fonts-cantarell
               useradd -m tester
-              runuser -u tester -- env GTK_A11Y=atspi GSK_RENDERER=cairo \
-                timeout 90s dbus-run-session -- xvfb-run -a python3 /test-desktop.py
+              test_desktop() {
+                runuser -u tester -- env GTK_A11Y=atspi GSK_RENDERER=cairo \
+                  timeout 90s dbus-run-session -- xvfb-run -a python3 /test-desktop.py
+              }
+              test_desktop
+              apt-get remove -y ns2pro-linux
+              /check-package removed ./*.deb
+              apt-get install -y --no-install-recommends ./*.deb
+              test_desktop
+              apt-get purge -y ns2pro-linux
+              /check-package removed ./*.deb
+              apt-get check
             '
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

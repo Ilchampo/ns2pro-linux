@@ -180,7 +180,10 @@ separately because `--all-targets` skips them. Clippy warnings fail the check.
 CI also runs the replay above as the unprivileged `nobody` user.
 A separate job builds the preview, checks the checksum and source revision,
 installs it in a fresh Debian container and drives both demos through the
-desktop launcher before uploading the package and checksum.
+desktop launcher. It checks removal, reinstalls and repeats both demos,
+then checks purge before uploading the package and checksum. The
+[desktop VM checks](packaging/TESTING.md) also cover a real user session,
+service recovery, upgrades and saved preferences.
 
 ```sh
 cargo fmt --all -- --check
