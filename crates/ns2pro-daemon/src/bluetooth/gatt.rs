@@ -1,6 +1,6 @@
 //! One cancellable GATT connection. All operations run outside the service
 //! lock. The core session fences a late notification after disconnect.
-use super::{Address, Issue};
+use super::{Address, Candidate, Issue};
 use crate::playback::Playback;
 use futures_lite::{Stream, StreamExt};
 use ns2pro_core::{Event, Report, Session};
@@ -52,6 +52,14 @@ pub(super) trait Link {
 
 impl Playback {
     pub fn connect_bluetooth(&mut self, id: u64) -> Result<(), ServiceError> {
+        self.bluetooth.retries = 0;
+        self.begin_bluetooth(id)
+    }
+
+    pub(super) fn begin_bluetooth(&mut self, id: u64) -> Result<(), ServiceError> {
+        if self.bluetooth.sleeping {
+            return Err(ServiceError::Unavailable("system sleeping".into()));
+        }
         let adapter = self
             .bluetooth
             .adapter
@@ -61,6 +69,7 @@ impl Playback {
             .bluetooth
             .candidates
             .iter()
+            .chain(&self.bluetooth.saved.records)
             .find(|c| c.id == id)
             .ok_or_else(|| ServiceError::UnknownDevice("selection expired".into()))?;
         let session = self.controller.begin(ns2pro_core::Transport::Bluetooth);
@@ -79,11 +88,17 @@ impl Playback {
 
     pub fn disconnect_bluetooth(&mut self) -> bool {
         let Some(attempt) = self.bluetooth.attempt.clone() else {
-            return false;
+            return self.cancel_retry();
         };
         self.end_bluetooth(&attempt, None);
         self.bluetooth.wake.notify_one();
         true
+    }
+
+    pub(super) fn suspend_bluetooth(&mut self) {
+        if let Some(attempt) = self.bluetooth.attempt.clone() {
+            self.end_bluetooth(&attempt, Some(Failure(Issue::Reports, Fault::Lost)));
+        }
     }
 
     fn end_bluetooth(&mut self, attempt: &Attempt, failure: Option<Failure>) {
@@ -91,6 +106,15 @@ impl Playback {
             return;
         }
         self.bluetooth.attempt = None;
+        let ready = self.bluetooth.ready_since.take();
+        // Briefly flapping links must not refill the retry budget.
+        if ready.is_some_and(|since| since.elapsed() >= Duration::from_secs(30)) {
+            self.bluetooth.retries = 0;
+        }
+        let recover = self.bluetooth.saved.automatic == Some(attempt.id)
+            && matches!(failure, Some(Failure(stage, Fault::Lost | Fault::Timeout | Fault::Missing | Fault::Failed))
+                if stage != Issue::Output);
+        let failed = failure.is_some();
         self.bluetooth.failure = failure.map(|Failure(stage, fault)| {
             eprintln!("ns2pro-daemon: Bluetooth {stage:?} failed ({fault:?})");
             stage
@@ -98,6 +122,11 @@ impl Playback {
         self.current.update_controller(&self.controller, None);
         let _ = self.gamepad.update(&self.current, None);
         self.notify();
+        if recover {
+            self.schedule_retry(attempt.id);
+        } else if failed && self.bluetooth.saved.automatic == Some(attempt.id) {
+            self.disable_recovery();
+        }
     }
 
     fn bluetooth_report(
@@ -125,6 +154,14 @@ impl Playback {
             };
             self.end_bluetooth(attempt, Some(Failure(Issue::Output, fault)));
             return Err(Failure(Issue::Output, fault));
+        }
+        if self.bluetooth.ready_since.is_none() {
+            self.bluetooth.ready_since = Some(Instant::now());
+            self.bluetooth.saved.remember(Candidate {
+                id: attempt.id,
+                address: attempt.address,
+            });
+            self.show_saved();
         }
         if changed {
             self.notify();

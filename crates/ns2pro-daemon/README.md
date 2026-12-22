@@ -57,14 +57,16 @@ in name order. The UI talks only to the daemon on the session bus.
 1. Disconnect an active USB session and stop any simulation.
 2. Hold the sync button until the lights flash. Choose **Scan Bluetooth**.
 3. Pick a controller and press **Select**. The daemon stops its scan and
-   keeps only the selected Bluetooth result. The choice stays in memory
-   until another scan, replay, adapter change or daemon exit.
+   keeps the selected result alongside any saved controllers. Until the first
+   successful connection, the new choice lasts only until another scan,
+   replay, adapter change or daemon exit.
    **Stop scan** and the 30-second scan timeout discard all results.
    Other applications can keep their own
    [BlueZ discovery sessions](https://bluez.readthedocs.io/en/latest/adapter-api/).
 4. Press **Connect**. Wait for **Connected**, then check buttons, sticks and
    available battery readings in the tester. Use **Disconnect** to cancel
-   setup or end input. Retry with **Connect** or rescan if the address changed.
+   setup or end input. Use **Reconnect** for a saved controller or **Connect**
+   to retry an unsaved one.
 
 The worker requires a signal strength reading to exclude cached entries
 without one. It checks company ID `0x0553` and the little-endian Nintendo
@@ -81,6 +83,39 @@ Bluetooth in desktop settings. If the service is unavailable, check
 `systemctl status bluetooth.service`. Check system bus permissions for
 access errors. The daemon never changes adapter power, discoverability,
 pairing or trust settings.
+
+### Reconnecting and forgetting
+
+After valid input and successful gamepad output, the daemon remembers the
+controller locally. Only the last working controller is eligible for automatic
+reconnection. A live daemon restart, unexpected link loss or two seconds of
+silence starts recovery. On systems with logind, the daemon also watches
+[PrepareForSleep](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html)
+on the system bus. It clears held controls, battery data and the virtual pad
+on suspend, then waits for resume before retrying. Without logind, recovery
+relies on BlueZ link events and the report timeout.
+
+- During **Reconnecting**, wake the controller and check the adapter.
+  The daemon probes for a powered adapter before each of up to three
+  attempts, waiting 1, 3 and 7 seconds. Setup time is additional. A missing
+  adapter costs one attempt. Thirty seconds of continuous input restores
+  the full retry budget. Access denial, malformed input and gamepad output
+  errors require manual action.
+- **Disconnect** cancels setup, live input or a pending retry. It also turns
+  off automatic recovery across restarts. After cancellation or exhaustion,
+  wake the controller and choose **Reconnect**. If BlueZ no longer knows the
+  address or it changed, hold sync and **Scan Bluetooth** again.
+- While idle, select **Forget** and confirm to remove one local preference,
+  even if the adapter is offline. This leaves other controllers, BlueZ bonds
+  and trust settings alone. Disconnect first if recovery is still running.
+
+The state file is `$XDG_STATE_HOME/ns2pro-linux/bluetooth`, defaulting to
+`~/.local/state/ns2pro-linux/bluetooth`. It contains private Bluetooth
+addresses and a manual or automatic flag. The daemon writes it with mode
+`0600` and never sends addresses over the controller interface. Keep it out
+of logs and bug reports. Missing state storage or invalid preferences allow
+in-memory use only. Check daemon logs and directory permissions if preferences
+do not survive a restart. Replay-only processes skip this file.
 
 ### Connection and hardware checks
 
@@ -111,8 +146,10 @@ Verify these assumptions with an official controller on Debian 13 amd64.
   when both characteristics are present.
 - Compare buttons, both sticks and available charging and battery data with
   USB. Check for a single gamepad with native input or the uinput fallback.
-- Try sleep, loss during setup, cancellation and manual retry. Check for
-  stuck controls, leftover subscriptions and duplicate input after retry.
+- Try controller sleep, adapter removal and return, host suspend and resume,
+  and a daemon restart. Check wake steps and address stability. Cancel during
+  backoff and restart again to verify manual mode. Check for stuck controls,
+  leftover subscriptions and duplicate input after each recovery.
 
 ## Try it with busctl
 
@@ -136,7 +173,9 @@ For Bluetooth discovery, run `controller_call StartDiscovery`, then
 `controller_call GetSnapshot`. During the scan use `controller_call Connect t "$id"`
 with a Bluetooth result handle to select it, or `controller_call StopDiscovery`
 to cancel. After selection run `controller_call Connect t "$id"` again to start
-input. Use `controller_call Disconnect` to end it. Check
+input. Use `controller_call Disconnect` to stop or cancel. For a saved device
+use `controller_call Reconnect t "$id"` or `controller_call Forget t "$id"`.
+Read a new snapshot for handles after each daemon restart. Check
 `controller_call GetBluetoothIssue` for adapter or connection diagnostics.
 
 Start simulation only when idle. Use `0` for USB or `1` for Bluetooth LE. Run `controller_call StopSimulation`

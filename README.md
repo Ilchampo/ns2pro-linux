@@ -34,8 +34,8 @@ input testing.
   descriptor items, interprets global and local state, and reports malformed input.
 
 Live USB and Bluetooth input are previews tested with scripted I/O.
-Physical controller validation is pending. Bluetooth connections are manual.
-Saved pairing and automatic reconnection are still in development.
+Physical controller validation is pending. The daemon remembers successful
+Bluetooth connections and [retries after interruptions](crates/ns2pro-daemon#reconnecting-and-forgetting).
 Run `cargo test -p ns2pro-protocol --locked` to check the decoder against
 the fixtures without hardware.
 
@@ -127,7 +127,11 @@ LE adapter. Hold the controller’s sync button until its lights flash, choose
 **Stop scan** cancels and clears results. **Select** ends the scan and keeps
 the choice in memory. Press **Connect** to start input. **Connected** means
 the daemon received a stream of valid reports and selected a gamepad output.
-Use **Disconnect** to cancel or stop, then **Connect** to retry.
+After the first successful connection, the controller appears as **Saved**.
+Wake it if the status shows **Reconnecting**. **Disconnect** cancels pending
+attempts and prevents automatic reconnects across daemon restarts.
+Choose **Reconnect** to resume or hold sync and scan again if the address
+changed. **Forget** removes only this app’s preference for the selected controller.
 
 Use Tab and Shift+Tab to move between controls, arrows to select a controller,
 and Space or Enter to activate a button. Hold Alt to show keyboard shortcuts.
