@@ -1,4 +1,5 @@
 mod model;
+mod tester;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -52,7 +53,6 @@ struct Manager {
 
 impl Manager {
     fn new(window: &gtk::ApplicationWindow) -> Rc<Self> {
-        window.set_titlebar(Some(&gtk::HeaderBar::new()));
         let css = gtk::CssProvider::new();
         css.load_from_data(include_str!("style.css"));
         gtk::style_context_add_provider_for_display(
@@ -136,6 +136,7 @@ impl Manager {
     fn update(&self, snapshot: Snapshot) {
         let previous = self.state.replace(snapshot);
         let state = self.state.borrow();
+        self.view.tester.update(&previous, &state);
         if previous.devices != state.devices || previous.active != state.active {
             let selected = previous
                 .devices
