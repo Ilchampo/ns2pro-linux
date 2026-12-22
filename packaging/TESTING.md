@@ -1,5 +1,7 @@
 # Debian desktop package checks
 
+For physical USB validation, use the [wired controller test](WIRED.md).
+
 Start with a clean Debian 13 amd64 desktop VM snapshot and a throwaway
 regular user. Use a systemd user session, no controller, no development
 unit and no build tools. Leave the optional uinput rule disabled. Use
