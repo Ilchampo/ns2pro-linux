@@ -19,7 +19,7 @@ pub enum Availability {
     PermissionDenied = 2,
 }
 
-/// Optional detail for an unavailable Bluetooth backend. Separate from the
+/// Optional detail for a Bluetooth adapter or connection failure. Separate from the
 /// v1 snapshot so existing clients keep decoding the three availability codes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize_repr, Deserialize_repr, Type)]
 #[repr(u32)]
@@ -28,6 +28,13 @@ pub enum BluetoothIssue {
     Missing = 1,
     Disabled = 2,
     Denied = 3,
+    Connect = 4,
+    Services = 5,
+    Characteristics = 6,
+    Subscribe = 7,
+    Initialize = 8,
+    Reports = 9,
+    Output = 10,
 }
 
 // Keep the wire numbers independent of the model's declaration order.

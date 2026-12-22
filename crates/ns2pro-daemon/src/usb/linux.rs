@@ -1,5 +1,5 @@
 use super::{Config, Error, Input, Result, hidraw::Port};
-use evdev::{AbsoluteAxisCode as Axis, BusType, Device, KeyCode as Key};
+use evdev::BusType;
 use rusb::{Context, DeviceHandle, Direction, TransferType, UsbContext};
 use rustix::{
     event::{PollFd, PollFlags, poll},
@@ -34,45 +34,6 @@ impl From<rusb::Error> for Error {
             _ => Self::Io,
         }
     }
-}
-
-fn gamepad(path: &Path) -> Result<bool> {
-    let device = Device::from_fd(File::open(path)?.into())?;
-    let id = device.input_id();
-    if id.bus_type() != BusType::BUS_USB || id.vendor() != 0x057e || id.product() != 0x2069 {
-        return Ok(false);
-    }
-    let keys = [
-        Key::BTN_SOUTH,
-        Key::BTN_EAST,
-        Key::BTN_NORTH,
-        Key::BTN_WEST,
-        Key::BTN_TL,
-        Key::BTN_TR,
-        Key::BTN_TL2,
-        Key::BTN_TR2,
-    ];
-    let axes = [
-        Axis::ABS_X,
-        Axis::ABS_Y,
-        Axis::ABS_RX,
-        Axis::ABS_RY,
-        Axis::ABS_HAT0X,
-        Axis::ABS_HAT0Y,
-    ];
-    if device
-        .supported_keys()
-        .is_some_and(|set| keys.iter().all(|k| set.contains(*k)))
-        && device
-            .supported_absolute_axes()
-            .is_some_and(|set| axes.iter().all(|a| set.contains(*a)))
-    {
-        // Require working kernel state queries, even with the controls at rest.
-        device.get_key_state()?;
-        device.get_abs_state()?;
-        return Ok(true);
-    }
-    Ok(false)
 }
 
 pub(super) struct Reader<'a> {
@@ -114,7 +75,10 @@ impl Input for Reader<'_> {
             for entry in fs::read_dir(input?.path())? {
                 let name = entry?.file_name();
                 if name.as_encoded_bytes().starts_with(b"event")
-                    && gamepad(&Path::new("/dev/input").join(name))?
+                    && crate::gamepad::native(
+                        &Path::new("/dev/input").join(name),
+                        BusType::BUS_USB,
+                    )?
                 {
                     return Ok(true);
                 }

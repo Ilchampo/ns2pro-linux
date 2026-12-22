@@ -1,6 +1,7 @@
 //! On-demand discovery. Only the worker sees BlueZ objects. A scan token
 //! fences late callbacks, and private addresses never become public handles.
 mod bluez;
+mod gatt;
 
 use std::{
     sync::{Arc, Mutex},
@@ -50,6 +51,8 @@ struct Candidate {
 pub struct Discovery {
     adapter: Adapter,
     scan: Option<Scan>,
+    attempt: Option<gatt::Attempt>,
+    failure: Option<Issue>,
     next: u64,
     candidates: Vec<Candidate>,
     wake: Arc<Notify>,
@@ -60,6 +63,8 @@ impl Default for Discovery {
         Self {
             adapter: Err(Issue::Unavailable),
             scan: None,
+            attempt: None,
+            failure: None,
             // USB allocates upward from one. Allocate downward independently.
             next: u64::MAX,
             candidates: Vec::new(),
@@ -70,11 +75,13 @@ impl Default for Discovery {
 
 impl Discovery {
     pub fn issue(&self) -> Option<Issue> {
-        self.adapter.as_ref().err().copied()
+        self.failure
+            .or_else(|| self.adapter.as_ref().err().copied())
     }
 
     pub fn clear(&mut self) {
         self.adapter = Err(Issue::Unavailable);
+        self.failure = None;
         self.scan = None;
         self.candidates.clear();
         self.wake.notify_one();
@@ -83,6 +90,7 @@ impl Discovery {
 
 impl Playback {
     fn remove_results(&mut self) {
+        self.bluetooth.failure = None;
         self.current
             .devices
             .retain(|d| d.transport != Transport::Bluetooth);
@@ -90,7 +98,11 @@ impl Playback {
     }
 
     fn adapter_changed(&mut self, adapter: Adapter) {
-        if self.stopping() || self.current.source == Source::Replay || self.current.discovering {
+        if self.stopping()
+            || self.current.source == Source::Replay
+            || self.current.discovering
+            || self.bluetooth.attempt.is_some()
+        {
             return;
         }
         let availability = match adapter {
@@ -217,13 +229,20 @@ pub fn watch(state: Arc<Mutex<Playback>>, runtime: tokio::runtime::Runtime) {
 async fn run(state: &Mutex<Playback>, mut backend: impl Backend) {
     let wake = state.lock().unwrap().bluetooth.wake.clone();
     loop {
-        let scan = {
+        let (scan, attempt) = {
             let service = state.lock().unwrap();
             if service.stopping() {
                 return;
             }
-            service.bluetooth.scan.clone()
+            (
+                service.bluetooth.scan.clone(),
+                service.bluetooth.attempt.clone(),
+            )
         };
+        if let Some(attempt) = attempt {
+            gatt::serve(state, &attempt, bluez::Connection::default()).await;
+            continue;
+        }
         if let Some(scan) = scan {
             // Dropping the scan future releases our discovery stream even
             // when setup or a device property read is still pending.

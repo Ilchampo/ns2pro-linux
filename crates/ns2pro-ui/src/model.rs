@@ -92,6 +92,9 @@ pub fn controls(state: &Snapshot, selected: Option<&Device>) -> Controls {
                 Transport::Usb => {
                     controls.connection = Some(Action::Connect(device.id));
                 }
+                Transport::Bluetooth if state.bluetooth == Availability::Ready && !device.saved => {
+                    controls.connection = Some(Action::Connect(device.id));
+                }
                 Transport::Bluetooth if state.bluetooth == Availability::Ready && device.saved => {
                     controls.connection = Some(Action::Reconnect(device.id));
                     controls.forget = Some(Action::Forget(device.id));
@@ -169,5 +172,16 @@ pub fn bluetooth_recovery(issue: ns2pro_dbus::BluetoothIssue) -> &'static str {
             "Check that the BlueZ Bluetooth service is running and supports LE scanning."
         }
         Denied => "Check your account’s Bluetooth permissions and try again.",
+        Connect => "Bluetooth connection failed. Wake the controller and scan again.",
+        Services => "Bluetooth services did not resolve. Wake the controller and retry.",
+        Characteristics => {
+            "Required Bluetooth controls are unavailable. Scan for the Pro Controller again."
+        }
+        Subscribe => "Could not subscribe to Bluetooth input. Check access and retry.",
+        Initialize => {
+            "Controller initialization failed. Disconnect other controller software and retry."
+        }
+        Reports => "Bluetooth input stopped or was invalid. Wake the controller and reconnect.",
+        Output => "Gamepad output failed. Check input device and /dev/uinput access.",
     }
 }

@@ -152,9 +152,14 @@ impl Manager {
     async fn observed(&self, snapshot: Snapshot, proxy: &ControllerProxy<'_>) {
         // The additive diagnostic is optional on older v1 daemons. Never
         // query it on each live report or display backend error strings.
-        let query = snapshot.bluetooth == ns2pro_dbus::Availability::Unavailable
+        let query = snapshot.source == ns2pro_dbus::Source::Live
             && snapshot.active.is_none()
-            && snapshot.source == ns2pro_dbus::Source::Live;
+            && !snapshot.discovering
+            && (snapshot.bluetooth == ns2pro_dbus::Availability::Unavailable
+                || snapshot
+                    .devices
+                    .iter()
+                    .any(|d| d.transport == Transport::Bluetooth));
         self.view.bluetooth_issue.set(None);
         self.update(snapshot);
         if query {

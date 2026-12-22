@@ -279,15 +279,25 @@ impl View {
             } else {
                 "Scanning for 30 seconds. Hold the sync button until the lights flash."
             });
-        } else if has_result {
-            self.bluetooth
-                .detail
-                .set_text("Controller selected. Live Bluetooth input is not available yet.");
-        } else if online && state.bluetooth == Availability::Unavailable {
+        } else if let Some(active) = state
+            .active
+            .as_ref()
+            .filter(|a| a.transport == Transport::Bluetooth && state.source == Source::Live)
+        {
+            self.bluetooth.detail.set_text(if active.connected {
+                "Receiving controller input over Bluetooth."
+            } else {
+                "Connecting and waiting for controller input…"
+            });
+        } else if online {
             if let Some(issue) = self.bluetooth_issue.get() {
                 self.bluetooth
                     .detail
                     .set_text(model::bluetooth_recovery(issue));
+            } else if has_result && state.active.is_none() {
+                self.bluetooth
+                    .detail
+                    .set_text("Controller selected. Choose Connect to start input.");
             }
         }
         self.scan.set_label(if state.discovering {
@@ -318,7 +328,6 @@ impl View {
             .set_sensitive(!pending && !confirming && state.active.is_none());
         self.connection.set_label(match controls.connection {
             Some(Action::Select(_)) => "_Select",
-            None if has_result && !state.discovering => "Selected",
             Some(Action::Disconnect) => "_Disconnect",
             Some(Action::Reconnect(_)) => "_Reconnect",
             _ => "_Connect",
