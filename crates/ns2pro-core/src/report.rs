@@ -92,6 +92,8 @@ impl BatteryLevel {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Power {
     pub level: Option<BatteryLevel>,
+    /// Raw battery voltage in millivolts, independent of any charge estimate.
+    pub voltage_mv: Option<u16>,
     pub charging: Option<bool>,
     pub external_power: Option<bool>,
 }

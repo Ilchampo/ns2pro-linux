@@ -21,6 +21,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ns2pro-protocol"
+version = "0.1.0"
+dependencies = [
+ "ns2pro-core",
+ "ns2pro-fixtures",
+ "thiserror",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
