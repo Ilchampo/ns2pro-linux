@@ -29,7 +29,7 @@ pub struct LocalState {
 pub enum SemanticError {
     #[error("global Pop has no matching Push")]
     GlobalStackUnderflow,
-    
+
     #[error("Report ID must be in the range 1..=255")]
     InvalidReportId,
 }
@@ -53,7 +53,7 @@ impl DescriptorBuilder {
     pub fn global(&self) -> &GlobalState {
         &self.global
     }
-    
+
     pub fn local(&self) -> &LocalState {
         &self.local
     }
@@ -189,7 +189,7 @@ mod tests {
 
         // Usage Page (Button), Usage (1), then Input.
         apply_descriptor(&mut builder, &[0x05, 0x09, 0x09, 0x01, 0x81, 0x02]);
-        
+
         assert!(builder.local().usages.is_empty());
         assert_eq!(builder.global().usage_page, Some(0x09));
     }
@@ -197,10 +197,10 @@ mod tests {
     #[test]
     fn push_and_pop_restore_global_state() {
         let mut builder = DescriptorBuilder::new();
-        
+
         // Page 1, Push, Page 9, Pop.
         apply_descriptor(&mut builder, &[0x05, 0x01, 0xA4, 0x05, 0x09, 0xB4]);
-        
+
         assert_eq!(builder.global().usage_page, Some(0x01));
     }
 
@@ -209,7 +209,7 @@ mod tests {
         let tags: Vec<_> = ItemIter::new(&[0x81, 0, 0x85, 1, 0x89, 2])
             .map(|raw| Item::from(raw.unwrap()))
             .collect();
-        
+
         assert!(matches!(tags[0], Item::Main(_)));
         assert!(matches!(tags[1], Item::Global(_)));
         assert!(matches!(tags[2], Item::Local(_)));
@@ -221,7 +221,7 @@ mod tests {
         let RawItem::Short(item) = ItemIter::new(&bytes).next().unwrap().unwrap() else {
             panic!("expected short item");
         };
-        
+
         assert_eq!(item.data.as_ptr(), bytes[1..].as_ptr());
     }
 }
