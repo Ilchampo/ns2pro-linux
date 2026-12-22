@@ -4,6 +4,6 @@
 /// different pages (and vendor pages occupy `0xFF00..=0xFFFF`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Usage {
-    pub page: u32,
+    pub page:   u32,
     pub id: u32,
 }
