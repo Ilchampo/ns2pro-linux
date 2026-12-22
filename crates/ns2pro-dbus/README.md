@@ -1,0 +1,114 @@
+# NS2Pro session D-Bus v1
+
+The desktop client uses the **session bus**. Only the per-user service opens
+devices, talks to BlueZ, manages pairing or produces game input. This crate
+contains the client and contract. Run `cargo test --locked -p ns2pro-dbus`
+with Debian's `dbus-daemon` installed to exercise a test service on a private bus.
+
+| Endpoint | Value |
+| --- | --- |
+| Bus name | `io.github.Ilchampo.NS2Pro1` |
+| Object | `/io/github/Ilchampo/NS2Pro1` |
+| Interface | `io.github.Ilchampo.NS2Pro1.Controller` |
+| Error prefix | `io.github.Ilchampo.NS2Pro1.Error` |
+
+We chose the async [zbus proxy](https://docs.rs/zbus/5.13.2/zbus/attr.proxy.html)
+for typed methods, errors and signals. The same library hosts the test service.
+The locked 5.13.2 build works with Debian 13's Rust 1.85.1. Keep the lockfile
+when building and check dependency updates on that compiler.
+
+## Subscribe and recover
+
+```no_run
+use ns2pro_dbus::{ClientError, Snapshot, Subscription};
+
+async fn watch(display: impl Fn(Snapshot)) -> Result<(), ClientError> {
+    let bus = zbus::Connection::session().await?;
+    let (mut subscription, initial) = Subscription::open(&bus).await?;
+    display(initial);
+    loop {
+        display(subscription.next_change().await?);
+    }
+}
+```
+
+1. The service serializes changes. Each published state increments a per-owner
+   revision by one. `GetSnapshot()` reads one complete state atomically.
+   `StateChanged(Snapshot)` carries that same structure for each change.
+   Publish a neutral disconnect before any reconnect, even during replay.
+2. `Subscription::open` resolves the bus name, watches for loss of that owner,
+   and subscribes to its signals **before** calling `GetSnapshot`. It rechecks
+   ownership before returning. A change before the snapshot is reflected in
+   the reply. A disconnect after capture but before the reply is queued.
+3. Start with the returned snapshot. `next_change` skips revisions already
+   covered by it and delivers newer ones in order. Use `commands()` on the
+   same subscription for actions. Clone the proxy for concurrent commands.
+4. On any subscription error, clear controls, power, device selection and
+   handles immediately. Drop the subscription and any command proxies.
+   `Unavailable` means no daemon owns the name. Wait for the service or retry
+   with backoff. After `OwnerLost` or `RevisionGap`, open a fresh subscription
+   and take its snapshot as authoritative. Reopen the bus if it closed.
+   A replacement daemon can restart at revision zero. Never retry a mutating
+   command automatically across owners.
+
+## Methods and availability
+
+Commands return an empty success reply when accepted. Wait for state changes
+to confirm readiness. Only one controller can be active or connecting.
+The service validates every request, even if the UI enabled it earlier.
+
+| Method | USB | Bluetooth LE |
+| --- | --- | --- |
+| `GetSnapshot()` | Always available while the service runs | Same |
+| `StartDiscovery()`, `StopDiscovery()` | Hotplug is automatic. These calls only control Bluetooth. | Start with a ready adapter while idle. Stop during a scan. An empty list is valid. |
+| `Connect(id: t)` | Select a present data device while idle. A charging cable alone is insufficient. | Select a discovered device while idle. The service handles pairing. |
+| `Disconnect()` | End or cancel the active live session. The cable can stay attached. | End or cancel the live connection and retain pairing. |
+| `Reconnect(id: t)` | Unsupported. Reattach or use Connect on a present device. | Reconnect a saved device while idle. |
+| `Forget(id: t)` | Unsupported | Remove a disconnected saved device and invalidate its handle. |
+| `StartSimulation(transport: u)` | Replay USB while idle | Replay Bluetooth while idle |
+| `StopSimulation()` | Stop replay and clear input | Same |
+
+Live discovery, connect, reconnect and forget require the corresponding
+backend to be ready. On backend loss the service ends its scan or session.
+Simulation requires no hardware or backend. It excludes live commands and
+discovery, keeps `Source::Replay` through simulated disconnects, and returns
+to neutral live state on stop or completion. It sends no input to games.
+
+`ServiceError` variants below are the suffixes of the error prefix.
+Use the variant for decisions. The accompanying text is diagnostic.
+
+| Error | Meaning |
+| --- | --- |
+| `Unavailable` | Backend, adapter or device is offline |
+| `PermissionDenied` | Access was refused |
+| `Unsupported` | The transport cannot perform this operation |
+| `UnknownDevice` | The handle is unknown or expired |
+| `Busy` | Another operation, controller or simulation conflicts |
+| `InvalidState` | No matching session, scan or saved pairing |
+| `Failed` | Other service failure |
+
+`ServiceError::Bus` wraps messaging failures and unrecognized remote errors.
+It is local to the client. A missing daemon and an unavailable backend are
+separate conditions.
+
+## Snapshot encoding
+
+The v1 signature is `(tuuuba(tsub)a(ubat)(auu(nn)(nn)a(yy)aqabab))`.
+Fields below follow wire order. Each optional value uses an array of zero
+or one item. An empty array means unknown or absent. Zero and false are valid
+readings. Incompatible changes require a new interface version.
+
+- Revision (`t`), source (`u`, live 0 or replay 1), USB and Bluetooth availability
+  (each `u`, unavailable 0, ready 1 or permission denied 2), scanning (`b`).
+- Devices (`a(tsub)`) contain an opaque owner-local handle, display label,
+  transport (USB 0 or Bluetooth 1) and saved flag. Do not expose addresses,
+  serial numbers, paths or pairing secrets. Handles cannot be reused by the
+  same owner.
+- Optional active session (`a(ubat)`) contains transport, connected flag and
+  optional live device handle. Absent means disconnected. False means
+  connecting until the first valid input. Replay omits the handle.
+- Input contains pressed physical buttons, D-pad, left and right signed
+  (X, Y) axes, optional (remaining, capacity) battery units, millivolts,
+  external power and charging. Each power field is independently optional.
+  Connecting and disconnected states have neutral controls and no power data.
+  Button and D-pad codes are fixed by the explicit values in `src/state.rs`.

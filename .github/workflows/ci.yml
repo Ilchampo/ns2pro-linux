@@ -22,7 +22,7 @@ jobs:
           test "$(dpkg --print-architecture)" = amd64
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates git build-essential rustc cargo rustfmt rust-clippy
+            ca-certificates git build-essential rustc cargo rustfmt rust-clippy dbus-daemon
           rustc --version
           cargo --version
           cargo fmt --version

@@ -7,6 +7,8 @@ input testing.
 
 ## What works today
 
+- [`ns2pro-dbus`](crates/ns2pro-dbus) defines the session D-Bus API and
+  async Rust client. Its tests run a temporary service on a private bus.
 - [`ns2pro-replay`](crates/ns2pro-replay) runs a complete simulated controller
   session over both USB and Bluetooth LE from the command line.
 - [`ns2pro-protocol`](crates/ns2pro-protocol) decodes USB reports and Bluetooth
@@ -36,9 +38,11 @@ Run these commands as root on a clean Debian system, or prefix each with
 ```sh
 apt-get update
 apt-get install -y --no-install-recommends \
-  ca-certificates git build-essential rustc cargo rustfmt rust-clippy
+  ca-certificates git build-essential rustc cargo rustfmt rust-clippy dbus-daemon
 ```
 
+`dbus-daemon` supplies the private bus for `cargo test --locked -p ns2pro-dbus`.
+The test starts and stops its own bus without using the desktop session.
 `build-essential` provides the C toolchain Rust uses to link the test binaries.
 If Cargo cannot find the linker, check that `cc --version` works.
 
