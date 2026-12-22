@@ -50,7 +50,7 @@ impl TestService {
     async fn get_snapshot(
         &mut self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> Snapshot {
+    ) -> (Snapshot,) {
         let snapshot = self.state.clone();
         if self.disconnect_on_read {
             self.disconnect_on_read = false;
@@ -61,7 +61,7 @@ impl TestService {
             self.state.revision += 1;
             Self::state_changed(&emitter, &self.state).await.unwrap();
         }
-        snapshot
+        (snapshot,)
     }
 
     fn start_discovery(&self) -> Result<(), ServiceError> {

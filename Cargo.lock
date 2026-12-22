@@ -392,6 +392,20 @@ name = "ns2pro-core"
 version = "0.1.0"
 
 [[package]]
+name = "ns2pro-daemon"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "async-io",
+ "async-signal",
+ "futures-lite",
+ "ns2pro-dbus",
+ "ns2pro-replay",
+ "rustix",
+ "zbus",
+]
+
+[[package]]
 name = "ns2pro-dbus"
 version = "0.1.0"
 dependencies = [
