@@ -4,10 +4,46 @@ From the repository root, run `cargo run --locked -p ns2pro-daemon` as your
 desktop user. The daemon claims one name on the session bus. A second copy
 exits with an error. Press Ctrl+C to stop the foreground process.
 
-This build supports replay only. Both live backends report unavailable.
-It opens no physical controllers and stores no pairing information.
-By default, replay sends no input to games. Clients can join and leave
-without affecting playback.
+The default daemon monitors USB. Live Bluetooth is still unavailable.
+Use `cargo run --locked -p ns2pro-daemon -- --replay-only` to skip device
+discovery. Both replay flags disable physical USB access. Only
+`--replay-uinput` sends simulated input to games.
+
+## Live USB preview
+
+This backend targets the official Switch 2 Pro Controller (`057e:2069`) on
+Debian 13 amd64. It has been tested with scripted I/O. The physical interface
+layout, commands and behavior with games still need hardware verification.
+
+- While idle, the worker scans `/sys/class/hidraw` every 250 ms, including
+  at startup. It checks the USB parent, HID bus identity and HID interface
+  zero. It automatically tries one newly attached controller. Replugging
+  creates a fresh handle even if Linux reuses the device node.
+- It opens hidraw read-only and checks the same HID instance's evdev nodes
+  for a USB gamepad with face buttons, shoulders, triggers, sticks, D-pad and
+  readable key and axis state. It waits 200 ms for a valid HID report before
+  attempting configuration. A controller already streaming input needs no
+  bulk transfers.
+- For a silent controller the worker uses libusb to claim only a vendor
+  interface (`ff/00/00`) with bulk IN and OUT on the same USB device. It
+  never detaches kernel drivers. It sets the feature mask, enables buttons
+  and sticks, selects report `0x09` and starts USB reports. Each transfer
+  has a 250 ms timeout. The claim is released after the replies or on error.
+  See the upstream [USB driver](https://github.com/torvalds/linux/blob/v7.4/drivers/hid/hid-nintendo-switch2-usb.c),
+  [command format](https://github.com/torvalds/linux/blob/v7.4/drivers/hid/hid-nintendo.h)
+  and [initialization steps](https://github.com/torvalds/linux/blob/v7.4/drivers/hid/hid-nintendo.c).
+- The first valid [decoded report](../ns2pro-protocol) and successful output
+  selection establish readiness. The daemon rechecks native input while
+  streaming. Unplug, cancellation or a second without valid input clears
+  controls and battery, releases the fallback and closes the connection.
+  **Disconnect** ends daemon processing. A native kernel gamepad can remain
+  available independently.
+
+If the interface is busy, close competing controller software and retry
+**Connect**. For access errors check the user's permissions on the matching
+hidraw and evdev nodes, the USB device for configuration, and `/dev/uinput`
+when fallback is needed. The daemon installs no permission rules. Keep it
+unprivileged. A charge-only cable will not expose the USB device.
 
 ## Try it with busctl
 
@@ -23,7 +59,11 @@ controller_call StartSimulation u 0
 controller_call GetSnapshot
 ```
 
-Use `0` for USB or `1` for Bluetooth LE. Run `controller_call StopSimulation`
+For live USB, use `controller_call GetSnapshot` to find the current device
+handle. Use `controller_call Disconnect` to stop or cancel, then
+`controller_call Connect t "$id"` with that handle to retry.
+
+Start simulation only when idle. Use `0` for USB or `1` for Bluetooth LE. Run `controller_call StopSimulation`
 during playback to cancel it. To see all the signals, start
 `busctl --user monitor io.github.Ilchampo.NS2Pro1` before replay.
 
@@ -44,7 +84,7 @@ The output slot prefers native gamepad input. A live backend must confirm
 that the selected controller is connected and lacks usable native input
 before the daemon creates a [uinput](https://docs.kernel.org/input/uinput.html)
 fallback. An unknown result, native takeover or disconnection releases the
-slot. Live detection will come with the USB and Bluetooth backends.
+slot. USB access failures stop the attempt to avoid duplicate input.
 
 The GTK tester keeps the physical Nintendo labels. The virtual gamepad
 uses [Linux button positions](https://docs.kernel.org/input/gamepad.html).
@@ -119,4 +159,6 @@ To stop it and disable autostart, run
 
 `cargo test --locked -p ns2pro-daemon` runs a disposable session bus and real
 daemon processes. It needs Debian's `dbus-daemon` package. It does not install
-the unit or change the user's bus environment.
+the unit or change the user's bus environment. Scripted USB tests use a
+temporary sysfs tree, simulated transfer results and shared report fixtures.
+They require no controller, input access or root privileges.

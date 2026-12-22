@@ -84,7 +84,8 @@ pub fn controls(state: &Snapshot, selected: Option<&Device>) -> Controls {
         }
         if let Some(device) = selected {
             match device.transport {
-                Transport::Usb if state.usb == Availability::Ready => {
+                // A present USB controller can be retried before its first good report.
+                Transport::Usb => {
                     controls.connection = Some(Action::Connect(device.id));
                 }
                 Transport::Bluetooth if state.bluetooth == Availability::Ready => {
@@ -140,9 +141,9 @@ pub fn battery(state: &Snapshot) -> (String, f64) {
 
 pub fn guidance(transport: Transport, availability: Availability) -> &'static str {
     match (transport, availability) {
-        (Transport::Usb, Availability::Ready) => "Connect the controller with a USB-C data cable.",
+        (Transport::Usb, Availability::Ready) => "Receiving controller input over USB.",
         (Transport::Usb, Availability::PermissionDenied) => {
-            "Access denied. Check USB device permissions and reconnect."
+            "Check USB and gamepad permissions, then choose Connect to retry."
         }
         (Transport::Usb, Availability::Unavailable) => {
             "Use a USB-C data cable. A charge-only cable won’t work."

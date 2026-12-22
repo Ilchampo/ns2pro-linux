@@ -281,3 +281,23 @@ async fn exercise() {
     watch.abort();
     window.close();
 }
+
+#[test]
+fn a_present_usb_device_can_retry_without_claiming_it_is_ready() {
+    let mut state = Snapshot {
+        devices: vec![Device {
+            transport: Transport::Usb,
+            saved: false,
+            ..saved()
+        }],
+        ..Snapshot::default()
+    };
+    for status in [Availability::Unavailable, Availability::PermissionDenied] {
+        state.usb = status;
+        assert_eq!(
+            model::controls(&state, state.devices.first()).connection,
+            Some(Action::Connect(8))
+        );
+        assert_eq!(model::status(&state), "Disconnected");
+    }
+}

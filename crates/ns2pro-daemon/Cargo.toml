@@ -13,9 +13,14 @@ async-io = "2"
 async-signal = "0.2"
 evdev = "0.13.2"
 futures-lite = "2"
+ns2pro-core = { path = "../ns2pro-core" }
 ns2pro-dbus = { path = "../ns2pro-dbus" }
+ns2pro-protocol = { path = "../ns2pro-protocol" }
 ns2pro-replay = { path = "../ns2pro-replay" }
+rusb = "0.9.4"
+rustix = { version = "1", features = ["event", "fs"] }
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 
 [dev-dependencies]
+ns2pro-fixtures = { path = "../ns2pro-fixtures" }
 rustix = { version = "1", features = ["process"] }

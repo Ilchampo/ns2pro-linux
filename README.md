@@ -10,8 +10,9 @@ input testing.
 - [`ns2pro-ui`](crates/ns2pro-ui) is a GTK 4 connection manager and input
   tester. It shows connection and power readings, physical buttons, D-pad
   directions and both sticks. You can run either simulation from either tab.
-- [`ns2pro-daemon`](crates/ns2pro-daemon) runs the USB and Bluetooth replay
-  on the session bus, independently of any client. Replay sends no game input
+- [`ns2pro-daemon`](crates/ns2pro-daemon) detects the official Switch 2 Pro
+  over [USB](crates/ns2pro-daemon#live-usb-preview) and runs USB and Bluetooth
+  simulations on the session bus. Replay sends no game input
   by default. Developers can [test a virtual gamepad in a VM](crates/ns2pro-daemon#virtual-gamepad-test-in-an-isolated-vm).
   A [systemd user unit](systemd/ns2pro-daemon.service) is available.
 - [`ns2pro-dbus`](crates/ns2pro-dbus) defines the session D-Bus API and
@@ -31,7 +32,8 @@ input testing.
 - [`hid-descriptor`](crates/hid-descriptor) parses short and long HID report
   descriptor items, interprets global and local state, and reports malformed input.
 
-Live device access is still planned.
+USB is a preview tested with scripted I/O. Physical controller validation
+is pending. Bluetooth is currently simulation-only.
 Run `cargo test -p ns2pro-protocol --locked` to check the decoder against
 the fixtures without hardware.
 
@@ -46,7 +48,7 @@ Run these commands as root on a clean Debian system, or prefix each with
 apt-get update
 apt-get install -y --no-install-recommends \
   ca-certificates git build-essential rustc cargo rustfmt rust-clippy dbus-daemon \
-  pkg-config libgtk-4-dev librsvg2-common adwaita-icon-theme fonts-cantarell xvfb xauth
+  pkg-config libusb-1.0-0-dev libgtk-4-dev librsvg2-common adwaita-icon-theme fonts-cantarell xvfb xauth
 ```
 
 `dbus-daemon` supplies private buses for the client and daemon tests.
@@ -90,8 +92,9 @@ USB device, Bluetooth service or `/dev/uinput`, and sends no input to games.
 
 ### Run the per-user daemon
 
-Run `cargo run --locked -p ns2pro-daemon` in a desktop terminal. It starts
-idle. In a second terminal, use the [daemon instructions](crates/ns2pro-daemon)
+Run `cargo run --locked -p ns2pro-daemon` in a desktop terminal to watch for
+USB controllers. Add `-- --replay-only` for simulation without hardware access.
+In a second terminal, use the [daemon instructions](crates/ns2pro-daemon)
 to start replay, inspect snapshots or install the optional user unit.
 
 To test the full lifecycle without installing a service or using your
@@ -110,10 +113,11 @@ battery change, disconnect and reconnect. Closing the window leaves the daemon
 running. If the service stops, the window clears its readings and retries
 automatically.
 
-The current daemon only offers simulation. With a live backend, connect by
-USB-C data cable or hold the controller's sync button and choose **Scan
-Bluetooth**. Stop the scan, select a controller, then choose **Connect** or
-**Reconnect**. **Forget** asks you to confirm removing a saved pairing.
+For live USB, use a USB-C data cable. The daemon tries to connect on
+startup or attachment. **Detected** means it found the controller.
+**Ready** requires valid input and a working output path. Use **Disconnect**
+to end the daemon session and **Connect** to retry with the cable attached.
+Disconnect before starting a simulation.
 
 Use Tab and Shift+Tab to move between controls, arrows to select a controller,
 and Space or Enter to activate a button. Hold Alt to show keyboard shortcuts.

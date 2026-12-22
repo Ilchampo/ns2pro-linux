@@ -250,6 +250,22 @@ impl View {
         self.meter.set_fraction(fraction);
 
         self.usb.show(Transport::Usb, state.usb);
+        if state.usb == Availability::Unavailable
+            && state.devices.iter().any(|d| d.transport == Transport::Usb)
+        {
+            self.usb.title.set_text("USB  ·  Detected");
+            self.usb.detail.set_text(
+                if state
+                    .active
+                    .as_ref()
+                    .is_some_and(|a| a.transport == Transport::Usb)
+                {
+                    "Waiting for controller input…"
+                } else {
+                    "Choose Connect to retry. Check the daemon log if input stays unavailable."
+                },
+            );
+        }
         self.bluetooth.show(Transport::Bluetooth, state.bluetooth);
         if state.discovering && !state.devices.is_empty() {
             self.bluetooth
