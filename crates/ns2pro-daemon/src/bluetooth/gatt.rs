@@ -33,7 +33,7 @@ pub(super) enum Fault {
 
 // A controlled vocabulary keeps BlueZ error messages and device details
 // out of the journal and the session bus.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Failure(Issue, Fault);
 
 pub(super) type Lost = Pin<Box<dyn Future<Output = ()>>>;
@@ -113,7 +113,7 @@ impl Playback {
         }
         let recover = self.bluetooth.saved.automatic == Some(attempt.id)
             && matches!(failure, Some(Failure(stage, Fault::Lost | Fault::Timeout | Fault::Missing | Fault::Failed))
-                if stage != Issue::Output);
+                if !matches!(stage, Issue::Output | Issue::OutputMissing));
         let failed = failure.is_some();
         self.bluetooth.failure = failure.map(|Failure(stage, fault)| {
             eprintln!("ns2pro-daemon: Bluetooth {stage:?} failed ({fault:?})");
@@ -148,12 +148,13 @@ impl Playback {
                 .update_controller(&self.controller, Some(attempt.id));
         }
         if let Err(err) = self.gamepad.update(&self.current, Some(native)) {
-            let fault = match err.kind() {
-                std::io::ErrorKind::PermissionDenied => Fault::Denied,
-                _ => Fault::Failed,
+            let failure = match err.kind() {
+                std::io::ErrorKind::PermissionDenied => Failure(Issue::OutputDenied, Fault::Denied),
+                std::io::ErrorKind::NotFound => Failure(Issue::OutputMissing, Fault::Missing),
+                _ => Failure(Issue::Output, Fault::Failed),
             };
-            self.end_bluetooth(attempt, Some(Failure(Issue::Output, fault)));
-            return Err(Failure(Issue::Output, fault));
+            self.end_bluetooth(attempt, Some(failure));
+            return Err(failure);
         }
         if self.bluetooth.ready_since.is_none() {
             self.bluetooth.ready_since = Some(Instant::now());
@@ -220,9 +221,10 @@ async fn stream(
             continue;
         }
         if checked.is_none_or(|at: Instant| at.elapsed() >= NATIVE_PROBE) {
-            native = link
-                .native()
-                .map_err(|fault| Failure(Issue::Output, fault))?;
+            native = link.native().map_err(|fault| match fault {
+                Fault::Denied => Failure(Issue::NativeDenied, fault),
+                _ => Failure(Issue::Output, fault),
+            })?;
             checked = Some(Instant::now());
         }
         state

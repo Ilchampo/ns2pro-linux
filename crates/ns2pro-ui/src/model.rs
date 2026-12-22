@@ -73,6 +73,16 @@ pub struct Controls {
     pub replaying: bool,
 }
 
+pub fn input_only(previous: &Snapshot, next: &Snapshot) -> bool {
+    previous.input != next.input
+        && previous.source == next.source
+        && previous.active == next.active
+        && previous.usb == next.usb
+        && previous.bluetooth == next.bluetooth
+        && previous.devices == next.devices
+        && previous.discovering == next.discovering
+}
+
 pub fn controls(state: &Snapshot, selected: Option<&Device>) -> Controls {
     let mut controls = Controls::default();
     if state.source == Source::Replay {
@@ -168,25 +178,65 @@ pub fn guidance(transport: Transport, availability: Availability) -> &'static st
     }
 }
 
+const NATIVE_DENIED: &str =
+    "Cannot read the controller’s evdev capabilities. Check its seat permissions and reconnect.";
+const OUTPUT_DENIED: &str = "Cannot open /dev/uinput. Ask an administrator about optional ns2pro-uinput access, then sign in again.";
+const OUTPUT_MISSING: &str =
+    "Virtual gamepad unavailable. Ask an administrator to load the uinput module, then retry.";
+const OUTPUT_FAILED: &str =
+    "Gamepad output failed. Check native input and /dev/uinput access, then retry.";
+
+pub fn usb_recovery(issue: ns2pro_dbus::UsbIssue) -> &'static str {
+    use ns2pro_dbus::UsbIssue::*;
+    match issue {
+        HidrawDenied => {
+            "Cannot read USB hidraw reports. Check the NS2Pro udev rule and reconnect the data cable."
+        }
+        NativeDenied => NATIVE_DENIED,
+        ConfigurationDenied => {
+            "USB configuration denied. Check the NS2Pro udev rule for the USB device and replug the controller."
+        }
+        OutputDenied => OUTPUT_DENIED,
+        OutputMissing => OUTPUT_MISSING,
+        Output => OUTPUT_FAILED,
+        Busy => "USB configuration is busy. Close other controller software and retry.",
+        Missing => {
+            "USB configuration interface missing. Check the controller and data cable, then reconnect."
+        }
+        Timeout => "USB input timed out. Reconnect with a data cable and retry.",
+        Protocol => "Unexpected USB initialization reply. Reconnect the controller and retry.",
+        Io => "USB transfer failed. Check the data cable and reconnect.",
+    }
+}
+
 pub fn bluetooth_recovery(issue: ns2pro_dbus::BluetoothIssue) -> &'static str {
     use ns2pro_dbus::BluetoothIssue::*;
     match issue {
         Missing => "Connect a Bluetooth LE adapter and wait for it to appear.",
         Disabled => "Turn on Bluetooth in your desktop settings, then scan again.",
         Unavailable => {
-            "Check that the BlueZ Bluetooth service is running and supports LE scanning."
+            "Cannot reach BlueZ or scan. Check bluetooth.service and the system bus, then retry."
         }
-        Denied => "Check your account’s Bluetooth permissions and try again.",
-        Connect => "Wake the controller and retry. If needed, hold sync and scan again.",
-        Services => "Bluetooth services did not resolve. Wake the controller and retry.",
+        Denied => {
+            "Bluetooth access denied. Check BlueZ system bus permissions for your desktop account and retry."
+        }
+        Connect => {
+            "Bluetooth connection failed. Check BlueZ access, wake the controller and scan again."
+        }
+        Services => {
+            "Bluetooth services did not resolve. Check BlueZ access, wake the controller and retry."
+        }
         Characteristics => {
             "Required Bluetooth controls are unavailable. Scan for the Pro Controller again."
         }
         Subscribe => "Could not subscribe to Bluetooth input. Check access and retry.",
         Initialize => {
-            "Controller initialization failed. Disconnect other controller software and retry."
+            "Bluetooth initialization failed. Check GATT write access and close other controller software."
         }
         Reports => "Bluetooth input stopped or was invalid. Wake the controller and reconnect.",
-        Output => "Gamepad output failed. Check input device and /dev/uinput access.",
+        Output => OUTPUT_FAILED,
+        NativeDenied => NATIVE_DENIED,
+        OutputDenied => OUTPUT_DENIED,
+        OutputMissing => OUTPUT_MISSING,
     }
 }

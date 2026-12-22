@@ -11,7 +11,7 @@ use std::{
 
 use crate::playback::Playback;
 use ns2pro_core::{Report, Session};
-use ns2pro_dbus::{Device, Transport};
+use ns2pro_dbus::{Device, Transport, UsbIssue};
 
 const SCAN: Duration = Duration::from_millis(250);
 const PROBE: Duration = Duration::from_millis(200);
@@ -22,7 +22,10 @@ pub enum Error {
     Busy,
     Missing,
     Denied,
+    NativeDenied,
+    ConfigurationDenied,
     OutputDenied,
+    OutputMissing,
     Output,
     Timeout,
     Removed,
@@ -32,11 +35,31 @@ pub enum Error {
 }
 
 impl Error {
+    pub fn issue(self) -> Option<UsbIssue> {
+        Some(match self {
+            Self::Busy => UsbIssue::Busy,
+            Self::Missing => UsbIssue::Missing,
+            Self::Denied => UsbIssue::HidrawDenied,
+            Self::NativeDenied => UsbIssue::NativeDenied,
+            Self::ConfigurationDenied => UsbIssue::ConfigurationDenied,
+            Self::OutputDenied => UsbIssue::OutputDenied,
+            Self::OutputMissing => UsbIssue::OutputMissing,
+            Self::Output => UsbIssue::Output,
+            Self::Timeout => UsbIssue::Timeout,
+            Self::Protocol => UsbIssue::Protocol,
+            Self::Io => UsbIssue::Io,
+            Self::Removed | Self::Cancelled => return None,
+        })
+    }
+
     pub fn message(self) -> &'static str {
         match self {
             Self::Busy => "configuration interface busy, close other controller software and retry",
             Self::Missing => "missing USB configuration interface or bulk endpoints",
-            Self::Denied => "check access to the controller's hidraw, evdev and USB device nodes",
+            Self::Denied => "controller hidraw read denied",
+            Self::NativeDenied => "controller evdev capability check denied",
+            Self::ConfigurationDenied => "controller USB configuration access denied",
+            Self::OutputMissing => "virtual gamepad unavailable, check the uinput module",
             Self::OutputDenied => "check the daemon user's read/write access to /dev/uinput",
             Self::Output => "cannot create or update gamepad, check that uinput is available",
             Self::Timeout => "no valid USB input or reply, reconnect with a data cable",

@@ -35,6 +35,26 @@ pub enum BluetoothIssue {
     Initialize = 8,
     Reports = 9,
     Output = 10,
+    NativeDenied = 11,
+    OutputDenied = 12,
+    OutputMissing = 13,
+}
+
+/// Detailed failure for the latest USB attempt. Never include device paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize_repr, Deserialize_repr, Type)]
+#[repr(u32)]
+pub enum UsbIssue {
+    HidrawDenied = 0,
+    NativeDenied = 1,
+    ConfigurationDenied = 2,
+    OutputDenied = 3,
+    OutputMissing = 4,
+    Output = 5,
+    Busy = 6,
+    Missing = 7,
+    Timeout = 8,
+    Protocol = 9,
+    Io = 10,
 }
 
 // Keep the wire numbers independent of the model's declaration order.

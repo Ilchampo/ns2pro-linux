@@ -26,7 +26,7 @@ impl From<io::Error> for Error {
 impl From<rusb::Error> for Error {
     fn from(error: rusb::Error) -> Self {
         match error {
-            rusb::Error::Access => Self::Denied,
+            rusb::Error::Access => Self::ConfigurationDenied,
             rusb::Error::Busy => Self::Busy,
             rusb::Error::NoDevice => Self::Removed,
             rusb::Error::NotFound => Self::Missing,
@@ -57,12 +57,8 @@ impl<'a> Reader<'a> {
             hid: fd.into(),
         })
     }
-}
 
-impl Input for Reader<'_> {
-    type Claim = Bulk;
-
-    fn native(&self) -> Result<bool> {
+    fn native_input(&self) -> Result<bool> {
         // Only inspect children of this HID instance. Never match by name
         // across /dev/input or count our own virtual output.
         let inputs = match fs::read_dir(self.port.hid.join("input")) {
@@ -85,6 +81,17 @@ impl Input for Reader<'_> {
             }
         }
         Ok(false)
+    }
+}
+
+impl Input for Reader<'_> {
+    type Claim = Bulk;
+
+    fn native(&self) -> Result<bool> {
+        self.native_input().map_err(|error| match error {
+            Error::Denied => Error::NativeDenied,
+            other => other,
+        })
     }
 
     fn read(&mut self, timeout: Duration, buffer: &mut [u8]) -> Result<usize> {

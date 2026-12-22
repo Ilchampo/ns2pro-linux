@@ -1,4 +1,5 @@
 mod bluetooth;
+mod diagnostics;
 mod gamepad;
 mod playback;
 mod usb;
@@ -24,6 +25,10 @@ impl Service {
     // struct on the wire, matching the introspected StateChanged payload.
     fn get_snapshot(&self) -> (Snapshot,) {
         (self.0.lock().unwrap().current.clone(),)
+    }
+
+    fn get_usb_issue(&self) -> Option<ns2pro_dbus::UsbIssue> {
+        self.0.lock().unwrap().usb_issue
     }
 
     fn get_bluetooth_issue(&self) -> Option<ns2pro_dbus::BluetoothIssue> {
@@ -70,10 +75,14 @@ fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let (live, replay_uinput) = match args.next() {
         None => (true, false),
+        Some(arg) if arg == "--diagnostics" && args.next().is_none() => {
+            diagnostics::print();
+            return ExitCode::SUCCESS;
+        }
         Some(arg) if arg == "--replay-only" && args.next().is_none() => (false, false),
         Some(arg) if arg == "--replay-uinput" && args.next().is_none() => (false, true),
         _ => {
-            eprintln!("Usage: ns2pro-daemon [--replay-only | --replay-uinput]");
+            eprintln!("Usage: ns2pro-daemon [--replay-only | --replay-uinput | --diagnostics]");
             return ExitCode::FAILURE;
         }
     };

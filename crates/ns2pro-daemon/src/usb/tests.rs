@@ -1,6 +1,6 @@
 use super::*;
 use ns2pro_dbus::{Availability, Button, ServiceError, Snapshot};
-use std::{cell::RefCell, collections::VecDeque, fs, os::unix::fs::symlink, rc::Rc};
+use std::{cell::RefCell, collections::VecDeque, fs, io, os::unix::fs::symlink, rc::Rc};
 
 fn port(instance: &str) -> hidraw::Port {
     hidraw::Port {
@@ -389,4 +389,38 @@ fn hotplug_initializes_then_unplug_clears_held_controls_and_power() {
             ..Snapshot::default()
         }
     );
+}
+
+#[test]
+fn permission_failures_identify_the_operation_and_clear_on_retry() {
+    let (mut s, _changes) = service();
+    let mut catalog = Catalog::default();
+    catalog.refresh(vec![port("first")], &mut s);
+    let (id, _) = s.usb_request().unwrap();
+    for (error, issue) in [
+        (
+            Error::from(io::Error::from(io::ErrorKind::PermissionDenied)),
+            UsbIssue::HidrawDenied,
+        ),
+        (Error::NativeDenied, UsbIssue::NativeDenied),
+        (
+            Error::from(rusb::Error::Access),
+            UsbIssue::ConfigurationDenied,
+        ),
+        (Error::OutputDenied, UsbIssue::OutputDenied),
+        (Error::OutputMissing, UsbIssue::OutputMissing),
+    ] {
+        let (_, session) = s.usb_request().unwrap();
+        s.usb_failed(&session, error);
+        assert_eq!(s.usb_issue, Some(issue));
+        assert_eq!(s.current.input, Snapshot::default().input);
+        let expected = if error == Error::OutputMissing {
+            Availability::Unavailable
+        } else {
+            Availability::PermissionDenied
+        };
+        assert_eq!(s.current.usb, expected);
+        s.connect(id).unwrap();
+        assert!(s.usb_issue.is_none());
+    }
 }

@@ -25,6 +25,7 @@ pub struct Playback {
     pub(crate) gamepad: Gamepad,
     pub(crate) controller: Controller,
     usb: Option<Usb>,
+    pub usb_issue: Option<ns2pro_dbus::UsbIssue>,
     pending: VecDeque<Snapshot>,
     updates: Sender<Snapshot>,
     ticks: Sender<(Instant, u64)>,
@@ -42,6 +43,7 @@ impl Playback {
             gamepad: Gamepad::new(replay_uinput),
             controller: Controller::default(),
             usb: None,
+            usb_issue: None,
             pending: VecDeque::new(),
             updates,
             ticks,
@@ -89,6 +91,7 @@ impl Playback {
             }
         }
         if no_usb {
+            self.usb_issue = None;
             self.current.usb = Availability::Unavailable;
         }
         if let Some(id) = attached {
@@ -129,6 +132,7 @@ impl Playback {
     }
 
     fn start_usb(&mut self, id: u64) {
+        self.usb_issue = None;
         let mut probe =
             (self.current.discovering || self.current.active.is_some()).then(Controller::default);
         let session = probe
@@ -202,10 +206,10 @@ impl Playback {
                 .update_controller(&self.controller, self.usb.as_ref().map(|usb| usb.id));
         }
         if let Err(error) = self.gamepad.update(&self.current, Some(native)) {
-            let fault = if error.kind() == std::io::ErrorKind::PermissionDenied {
-                usb::Error::OutputDenied
-            } else {
-                usb::Error::Output
+            let fault = match error.kind() {
+                std::io::ErrorKind::PermissionDenied => usb::Error::OutputDenied,
+                std::io::ErrorKind::NotFound => usb::Error::OutputMissing,
+                _ => usb::Error::Output,
             };
             self.usb_failed(session, fault);
             return Err(fault);
@@ -229,7 +233,14 @@ impl Playback {
         } else if error != usb::Error::Cancelled {
             eprintln!("ns2pro-daemon: {}", error.message());
         }
-        self.current.usb = if matches!(error, usb::Error::Denied | usb::Error::OutputDenied) {
+        self.usb_issue = error.issue();
+        self.current.usb = if matches!(
+            error,
+            usb::Error::Denied
+                | usb::Error::NativeDenied
+                | usb::Error::ConfigurationDenied
+                | usb::Error::OutputDenied
+        ) {
             Availability::PermissionDenied
         } else {
             Availability::Unavailable
@@ -300,6 +311,7 @@ impl Playback {
         .map_err(|_| ServiceError::Failed("invalid replay scenario".into()))?;
         self.cancel_probe();
         self.bluetooth.clear();
+        self.usb_issue = None;
         self.pending = frames;
         self.advance()
     }

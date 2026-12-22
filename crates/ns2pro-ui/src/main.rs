@@ -150,19 +150,38 @@ impl Manager {
     }
 
     async fn observed(&self, snapshot: Snapshot, proxy: &ControllerProxy<'_>) {
-        // The additive diagnostic is optional on older v1 daemons. Never
-        // query it on each live report or display backend error strings.
-        let query = snapshot.source == ns2pro_dbus::Source::Live
-            && snapshot.active.is_none()
+        // A background probe can fail with only a revision change. Keep
+        // diagnostic text cached across ordinary input and power updates.
+        if model::input_only(&self.state.borrow(), &snapshot) {
+            self.update(snapshot);
+            return;
+        }
+        let live = snapshot.source == ns2pro_dbus::Source::Live;
+        let active = snapshot.active.as_ref().map(|a| a.transport);
+        let detected = |transport| snapshot.devices.iter().any(|d| d.transport == transport);
+        let query_usb = live
+            && active != Some(Transport::Usb)
+            && snapshot.usb != ns2pro_dbus::Availability::Ready
+            && detected(Transport::Usb);
+        let query_bluetooth = live
+            && active != Some(Transport::Bluetooth)
             && !snapshot.discovering
-            && (snapshot.bluetooth == ns2pro_dbus::Availability::Unavailable
-                || snapshot
-                    .devices
-                    .iter()
-                    .any(|d| d.transport == Transport::Bluetooth));
+            && (snapshot.bluetooth != ns2pro_dbus::Availability::Ready
+                || detected(Transport::Bluetooth));
+        self.view.usb_issue.set(None);
         self.view.bluetooth_issue.set(None);
         self.update(snapshot);
-        if query {
+        if query_usb {
+            let issue =
+                glib::future_with_timeout(Duration::from_millis(500), proxy.get_usb_issue())
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .flatten();
+            self.view.usb_issue.set(issue);
+            self.render();
+        }
+        if query_bluetooth {
             let issue =
                 glib::future_with_timeout(Duration::from_millis(500), proxy.get_bluetooth_issue())
                     .await

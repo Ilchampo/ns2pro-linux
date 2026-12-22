@@ -1,0 +1,2 @@
+# Opt in only after creating the dedicated group. This permits input injection.
+SUBSYSTEM=="misc", KERNEL=="uinput", GROUP="ns2pro-uinput", MODE="0660"

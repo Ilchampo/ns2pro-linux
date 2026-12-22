@@ -61,6 +61,7 @@ pub struct View {
     pub notice: Label,
     usb: Guide,
     bluetooth: Guide,
+    pub usb_issue: std::cell::Cell<Option<ns2pro_dbus::UsbIssue>>,
     pub bluetooth_issue: std::cell::Cell<Option<ns2pro_dbus::BluetoothIssue>>,
     pub empty: Label,
     selection: Box,
@@ -192,6 +193,7 @@ impl View {
             notice,
             usb,
             bluetooth,
+            usb_issue: Default::default(),
             bluetooth_issue: Default::default(),
             empty,
             selection,
@@ -268,6 +270,9 @@ impl View {
                     }
                 });
         }
+        if let Some(issue) = self.usb_issue.get().filter(|_| online) {
+            self.usb.detail.set_text(model::usb_recovery(issue));
+        }
         self.bluetooth.show(Transport::Bluetooth, state.bluetooth);
         let has_result = state
             .devices
@@ -325,7 +330,7 @@ impl View {
         self.empty.set_text(if controls.replaying {
             "Simulation running. Live controls are paused."
         } else if !online {
-            "Start ns2pro-daemon. This window will reconnect automatically."
+            "Start ns2pro-daemon in your desktop session. This window will reconnect automatically."
         } else if state.discovering {
             "Scanning… No controllers found yet."
         } else if state.usb == Availability::Unavailable

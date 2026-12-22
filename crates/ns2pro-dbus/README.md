@@ -60,6 +60,7 @@ The service validates every request, even if the UI enabled it earlier.
 | Method | USB | Bluetooth LE |
 | --- | --- | --- |
 | `GetSnapshot()` | Always available while the service runs | Same |
+| `GetUsbIssue()` | Optional USB operation diagnostic | Independent of Bluetooth |
 | `GetBluetoothIssue()` | Independent of USB | Optional adapter or connection diagnostic, described below |
 | `StartDiscovery()`, `StopDiscovery()` | Hotplug is automatic. These calls only control Bluetooth. | Start with a ready adapter while idle. Stop during a scan. An empty list is valid. |
 | `Connect(id: t)` | Select a present data device while idle. A charging cable alone is insufficient. | Select one result during discovery and end the scan. Call again with the selected handle to connect or retry. |
@@ -95,15 +96,24 @@ contains the saved handle with `connected` false. `Disconnect` cancels that
 retry. Once retries end the device remains available for manual reconnection.
 Read fresh handles from the new owner after every daemon restart.
 
-The optional v1 method `GetBluetoothIssue()` returns an array of zero or one
-unsigned integer (`au`). An empty result means no known problem. Codes are
+The optional v1 methods `GetUsbIssue()` and `GetBluetoothIssue()` each return
+an array of zero or one unsigned integer (`au`). An empty result means no
+known issue. A client can fall back to snapshot availability when a method
+or code is unknown. Neither method returns free-form device data.
+
+USB codes cover denied hidraw reads (0), denied evdev checks (1), denied
+configuration (2), denied uinput access (3), missing uinput (4), other output
+failure (5), busy interface (6), missing interface (7), timeout (8), protocol
+error (9) and I/O failure (10). Retry or removal clears the previous failure.
+
+Bluetooth codes are
 unavailable service or scan failure (0), missing adapter (1), disabled (2)
 and permission denied (3). Connection failures identify the stage even
 when the adapter stays ready. Codes cover connecting (4), service resolution
 (5), characteristic discovery (6), subscription (7), initialization (8),
-reports (9) and gamepad output (10). A retry or new scan clears the previous
-failure. Clients can fall back to the existing availability field on older
-daemons. A change of issue advances the snapshot revision.
+reports (9), gamepad output (10), denied native input checks (11), denied
+uinput access (12) and missing uinput (13). A retry or new scan clears the
+previous failure. A change of issue advances the snapshot revision.
 
 On backend loss the service ends its scan or session.
 Simulation requires no hardware or backend. It excludes live commands and

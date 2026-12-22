@@ -31,6 +31,7 @@ enum Scenario {
     Denied,
     RejectedWrite,
     LostDuringSetup,
+    NativeDenied,
 }
 
 struct Script {
@@ -89,6 +90,9 @@ impl Link for Script {
         }
     }
     fn native(&self) -> Result<bool, Fault> {
+        if self.scenario == Scenario::NativeDenied {
+            return Err(Fault::Denied);
+        }
         Ok(true) // Tests must never open uinput.
     }
     async fn close(&mut self) -> Result<(), Fault> {
@@ -277,3 +281,22 @@ async fn disconnect_cancels_a_pending_connect_without_waiting_for_its_timeout() 
 
 mod handoff;
 mod recovery;
+
+#[tokio::test(start_paused = true)]
+async fn denied_native_probe_is_distinct_from_bluez_denial_and_never_enables_fallback() {
+    let (state, attempt, changes) = connecting();
+    let (link, send, log) = script(Scenario::NativeDenied);
+    for name in ["idle", "button-A"] {
+        send.try_send(packet(PRO_UUID, name)).unwrap();
+    }
+    serve(&state, &attempt, link).await;
+    assert!(log.borrow().released);
+    assert_eq!(
+        state.lock().unwrap().bluetooth.issue(),
+        Some(Issue::NativeDenied)
+    );
+    let idle = changes.try_recv().unwrap();
+    assert!(idle.active.is_none());
+    assert_eq!(idle.input, Snapshot::default().input);
+    assert!(changes.is_empty());
+}
