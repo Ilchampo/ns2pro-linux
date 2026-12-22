@@ -61,3 +61,49 @@ jobs:
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+  preview:
+    name: Debian preview package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the locked release from the checked-out commit
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src debian:13-slim bash -ec '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y --no-install-recommends ca-certificates git build-essential \
+              cargo rustc pkg-config libdbus-1-dev libgtk-4-dev libusb-1.0-0-dev \
+              desktop-file-utils udev
+            useradd -m -u "$(stat -c %u /src)" builder
+            runuser -u builder -- ./packaging/build-deb
+          '
+
+      - name: Verify and install on a fresh runtime, then launch both demos
+        run: |
+          docker run --rm -v "$PWD/target/preview:/preview:ro" -w /preview \
+            -v "$PWD/packaging/test-desktop.py:/test-desktop.py:ro" \
+            -e GITHUB_SHA debian:13-slim bash -ec '
+              sha256sum -c *.deb.sha256
+              test "$(dpkg-deb -f ./*.deb X-Source-Revision)" = "$GITHUB_SHA"
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends ./*.deb
+              apt-get install -y --no-install-recommends xvfb xauth python3-pyatspi \
+                libglib2.0-bin at-spi2-core fonts-cantarell
+              useradd -m tester
+              runuser -u tester -- env GTK_A11Y=atspi GSK_RENDERER=cairo \
+                timeout 90s dbus-run-session -- xvfb-run -a python3 /test-desktop.py
+            '
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debian-13-amd64-preview
+          path: |
+            target/preview/*.deb
+            target/preview/*.deb.sha256
+          if-no-files-found: error

@@ -1,0 +1,5 @@
+ns2pro-linux (0.1.0~preview1) trixie; urgency=medium
+
+  * First Debian 13 amd64 preview. Hardware validation is pending.
+
+ -- NS2Pro Linux contributors <24512262+Ilchampo@users.noreply.github.com>  Tue, 22 Dec 2026 10:59:22 -0500

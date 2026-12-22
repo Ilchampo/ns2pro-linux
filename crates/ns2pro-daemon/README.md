@@ -301,6 +301,10 @@ check the device permissions or restart without the flag for ordinary replay.
 
 ## Optional systemd user unit
 
+The [Debian preview](../../packaging/README.md) installs a user unit that runs
+`/usr/bin/ns2pro-daemon`. Opening the app requests activation on the session
+bus. Skip the local installation below when using the package.
+
 Stop the foreground process first. For a local development install with the
 standard user paths, run the following from the repository root.
 

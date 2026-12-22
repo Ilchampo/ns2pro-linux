@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=io.github.Ilchampo.NS2Pro1
+Exec=/usr/bin/ns2pro-daemon
+SystemdService=ns2pro-daemon.service

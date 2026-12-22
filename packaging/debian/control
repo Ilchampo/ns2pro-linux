@@ -1,0 +1,14 @@
+Source: ns2pro-linux
+Section: utils
+Priority: optional
+Maintainer: NS2Pro Linux contributors <24512262+Ilchampo@users.noreply.github.com>
+Homepage: https://github.com/Ilchampo/ns2pro-linux
+Build-Depends: build-essential, cargo, desktop-file-utils, git, libdbus-1-dev, libgtk-4-dev, libusb-1.0-0-dev, pkg-config, rustc, udev
+
+Package: ns2pro-linux
+Architecture: amd64
+Depends: ${shlibs:Depends}, adwaita-icon-theme, bluez, dbus-user-session, librsvg2-common, systemd, udev
+Description: Switch 2 Pro Controller manager and input tester (preview)
+ Manage USB and Bluetooth connections, inspect battery status and test
+ input with a GTK desktop app and a per-user service. Try the built-in
+ demo without a controller. Physical hardware validation is pending.
