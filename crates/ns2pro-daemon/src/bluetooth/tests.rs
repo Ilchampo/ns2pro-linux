@@ -211,3 +211,31 @@ async fn scripted_scan_selects_one_private_address_and_stops_on_every_exit() {
     .await
     .unwrap();
 }
+
+#[test]
+fn valid_usb_during_discovery_stops_scan_and_ignores_late_advertisements() {
+    let (state, _changes) = service();
+    let mut s = state.lock().unwrap();
+    s.adapter_changed(Ok("hci0".into()));
+    s.start_discovery().unwrap();
+    let token = s.bluetooth.scan.as_ref().unwrap().token;
+    s.discovery_event(token, found(1));
+    let wired = Device {
+        id: 1,
+        label: "USB".into(),
+        transport: Transport::Usb,
+        saved: false,
+    };
+    s.usb_devices(vec![wired.clone()], Some(1));
+    let (_, session) = s.usb_request().unwrap();
+    assert!(s.current.discovering);
+    s.usb_report(&session, ns2pro_core::Report::default(), true)
+        .unwrap();
+    s.discovery_event(token, found(2));
+    assert!(!s.current.discovering);
+    assert_eq!(s.current.devices, [wired]);
+    assert_eq!(s.current.active.as_ref().unwrap().transport, Transport::Usb);
+    s.usb_failed(&session, crate::usb::Error::Removed);
+    assert!(s.current.active.is_none());
+    assert!(s.bluetooth.retry.is_none());
+}

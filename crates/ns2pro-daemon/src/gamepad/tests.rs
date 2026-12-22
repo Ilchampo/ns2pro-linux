@@ -201,3 +201,48 @@ fn partial_write_attempts_full_reset_and_closes_even_if_reset_fails() {
     assert_eq!(frames[1].len(), BUTTONS.len() + AXES.len());
     assert!(frames[1].iter().all(|e| e.value() == 0));
 }
+
+#[test]
+fn handoff_reuses_the_pad_and_requires_release_before_a_second_press() {
+    let mut output = Gamepad::new(false);
+    let log = Log::default();
+    let mut state = held();
+    state.input.dpad = DPad::Up;
+    output
+        .update_with(&state, Some(false), || record(&log))
+        .unwrap();
+    output.handoff();
+    state.active.as_mut().unwrap().transport = Transport::Bluetooth;
+    state.input.left = (0, 0);
+    let mut send = |state: &Snapshot| {
+        output
+            .update_with(state, Some(false), || panic!("second pad"))
+            .unwrap()
+    };
+    send(&state);
+    send(&state);
+    assert_eq!(log.lock().unwrap().len(), 2);
+    state.input.pressed.clear();
+    state.input.dpad = DPad::Neutral;
+    send(&state);
+    state.input.pressed.push(Button::A);
+    state.input.dpad = DPad::Up;
+    send(&state);
+    let frames = log.lock().unwrap();
+    assert_eq!(frames.len(), 3);
+    assert_eq!(
+        frames[1],
+        [
+            *KeyEvent::new(Key::BTN_EAST, 0),
+            *AbsoluteAxisEvent::new(Axis::ABS_X, 0),
+            *AbsoluteAxisEvent::new(Axis::ABS_HAT0Y, 0)
+        ]
+    );
+    assert_eq!(
+        frames[2],
+        [
+            *KeyEvent::new(Key::BTN_EAST, 1),
+            *AbsoluteAxisEvent::new(Axis::ABS_HAT0Y, -1)
+        ]
+    );
+}

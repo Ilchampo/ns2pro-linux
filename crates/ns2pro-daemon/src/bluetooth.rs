@@ -106,6 +106,28 @@ impl Discovery {
 }
 
 impl Playback {
+    // The caller replaces the controller and resets the output atomically.
+    // Wake the worker to drop any subscription and cancel setup or backoff.
+    pub(crate) fn yield_bluetooth(&mut self) {
+        if self.current.discovering {
+            self.clear_results();
+            self.show_saved();
+            self.current.discovering = false;
+            self.bluetooth.scan = None;
+        }
+        self.bluetooth.attempt = None;
+        self.bluetooth.retry = None;
+        self.bluetooth.ready_since = None;
+        self.bluetooth.failure = None;
+        self.bluetooth.wake.notify_one();
+    }
+
+    pub(crate) fn retry_saved(&mut self, id: u64) {
+        if self.bluetooth.saved.automatic == Some(id) {
+            self.schedule_retry(id);
+        }
+    }
+
     fn clear_results(&mut self) {
         self.bluetooth.failure = None;
         self.current

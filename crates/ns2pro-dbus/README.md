@@ -74,6 +74,12 @@ The daemon tries the first new attachment automatically. USB stays
 `Unavailable` while connecting, becomes `Ready` after valid input and
 output selection, and reports `PermissionDenied` on access errors.
 A present handle permits a manual retry after disconnect or failure.
+During a background USB probe, the active Bluetooth session continues to
+supply input. Use `active.transport` for the current source. A successful
+[handoff](../ns2pro-daemon#switching-between-bluetooth-and-usb) includes a
+neutral snapshot before input from the replacement transport. Losing USB
+can start a fresh Bluetooth connection to the previously active handle.
+
 Bluetooth `Ready` means a powered adapter is available for discovery.
 `StartDiscovery` temporarily shows only current scan results for Bluetooth.
 A known address reuses its saved handle. Selecting a result, stopping or
