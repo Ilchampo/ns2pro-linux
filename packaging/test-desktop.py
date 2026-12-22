@@ -20,18 +20,24 @@ def wait_for(label):
     raise AssertionError(f"Missing {label!r} in the installed desktop app")
 
 
+def check_idle():
+    wait_for("Disconnected")
+    report = subprocess.check_output(["ns2pro-daemon", "--diagnostics"], text=True)
+    assert "active=disconnected" in report and "source=Live" in report, report
+
+
 assert os.getuid() != 0
 subprocess.run(
     ["gio", "launch", "/usr/share/applications/io.github.Ilchampo.NS2Pro.desktop"],
     check=True,
 )
 wait_for("Demo")
-wait_for("Disconnected")
-report = subprocess.check_output(["ns2pro-daemon", "--diagnostics"], text=True)
-assert "active=disconnected" in report and "source=Live" in report, report
+check_idle()
 for transport in ("USB", "Bluetooth"):
     button = wait_for(f"{transport} replay")
     button.queryAction().doAction(0)
     wait_for(f"SIMULATED  ·  {transport}")
-    wait_for("Stop replay").queryAction().doAction(0)
-    wait_for("Disconnected")
+    # A replay contains simulated disconnects. The launch buttons return
+    # only once the entire sequence has finished and live mode is restored.
+    wait_for(f"{transport} replay")
+    check_idle()
