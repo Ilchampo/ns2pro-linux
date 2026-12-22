@@ -206,3 +206,36 @@ pub fn synthetic() -> Vec<Case> {
     ]);
     cases
 }
+
+/// Pro reports for a held press, followed by a malformed idle packet.
+/// The last packet would release A if a decoder accepted it.
+pub fn replay_frames() -> [Case; 5] {
+    let mut data = pro_idle();
+    let mut expected = Report {
+        power: powered(6, false, false),
+        ..Report::default()
+    };
+    let idle = pair(PRO, "idle", &data, Ok(expected));
+
+    data[0] += 1;
+    data[2] = 0x02;
+    expected.buttons.set(Button::A, true);
+    let press = pair(PRO, "press-A", &data, Ok(expected));
+
+    data[0] += 1;
+    data[6] = 0x0c; // Packed X = 0xc00, Y stays centered.
+    expected.left_stick.x = 1024;
+    let moved = pair(PRO, "move-stick", &data, Ok(expected));
+
+    data[0] += 1;
+    data[1] = 0x14;
+    expected.power = powered(5, false, false);
+    let battery = pair(PRO, "battery-change", &data, Ok(expected));
+
+    let mut invalid = pro_idle();
+    invalid[0] = data[0] + 1;
+    invalid[14] = 41;
+    let malformed = pair(PRO, "malformed", &invalid, Err(Rejection::Malformed));
+
+    [idle, press, moved, battery, malformed]
+}
