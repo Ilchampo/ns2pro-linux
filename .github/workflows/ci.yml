@@ -1,0 +1,45 @@
+name: Rust CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Debian 13 amd64
+    runs-on: ubuntu-24.04
+    container: debian:13-slim
+    timeout-minutes: 15
+    steps:
+      - name: Install Debian build tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          test "$(dpkg --print-architecture)" = amd64
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git build-essential rustc cargo rustfmt rust-clippy
+          rustc --version
+          cargo --version
+          cargo fmt --version
+          cargo clippy --version
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Test all targets
+        run: cargo test --workspace --all-targets --all-features --locked
+
+      - name: Test documentation examples
+        run: cargo test --workspace --doc --all-features --locked
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
