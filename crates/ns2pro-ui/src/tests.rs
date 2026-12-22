@@ -162,6 +162,8 @@ impl TestService {
         });
         self.0.input.level = Some((5, 9));
         self.0.input.charging = Some(true);
+        self.0.input.pressed = vec![ns2pro_dbus::Button::A];
+        self.0.input.left = (1024, 0);
         self.publish(&emitter).await
     }
 
@@ -175,15 +177,12 @@ async fn until(done: impl Fn() -> bool) {
     }
 }
 
-#[test]
+#[gtk::test]
 #[ignore = "requires a private session bus and display, see README"]
-fn gtk_manager_against_test_service() {
-    gtk::init().unwrap();
-    glib::MainContext::default().block_on(async {
-        glib::future_with_timeout(Duration::from_secs(12), exercise())
-            .await
-            .unwrap();
-    });
+async fn gtk_manager_against_test_service() {
+    glib::future_with_timeout(Duration::from_secs(12), exercise())
+        .await
+        .unwrap();
 }
 
 async fn exercise() {
@@ -245,12 +244,29 @@ async fn exercise() {
     until(|| view.stop.is_visible() && !manager.pending.get()).await;
     assert_eq!(view.source.text(), "SIMULATED  ·  USB");
     assert_eq!(view.battery.text(), "Battery 5/9  ·  Charging");
+    assert_eq!(view.tester.held.text(), "A");
+    let current = manager.state.borrow().clone();
+    watch.abort();
+    window.close();
+
+    // A newly opened window must restore the held press from GetSnapshot
+    // without starting another simulation or waiting for a signal.
+    let window = gtk::ApplicationWindow::builder().default_width(610).build();
+    let manager = Manager::new(&window);
+    let view = &manager.view;
+    window.present();
+    let watch = glib::spawn_future_local(manager.clone().watch());
+    until(|| manager.proxy.borrow().is_some()).await;
+    assert_eq!(*manager.state.borrow(), current);
+    assert_eq!(view.tester.held.text(), "A");
     service.close().await.unwrap();
     until(|| manager.proxy.borrow().is_none()).await;
     assert_eq!(*manager.state.borrow(), Snapshot::default());
     assert!(!view.play_usb.is_sensitive());
     assert_eq!(view.status.text(), "Service offline");
     assert_eq!(view.battery.text(), "Battery unavailable");
+    assert_eq!(view.tester.held.text(), "Released");
+    assert_eq!(view.tester.last.text(), "Last press  —");
     assert!(!view.source.text().contains("SIMULATED"));
     watch.abort();
     window.close();

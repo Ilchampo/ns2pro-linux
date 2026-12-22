@@ -7,9 +7,9 @@ input testing.
 
 ## What works today
 
-- [`ns2pro-ui`](crates/ns2pro-ui) is a GTK 4 connection manager. It shows
-  connection and power readings, lets you run simulations and enables device
-  actions as the service makes them available.
+- [`ns2pro-ui`](crates/ns2pro-ui) is a GTK 4 connection manager and input
+  tester. It shows connection and power readings, physical buttons, D-pad
+  directions and both sticks. You can run either simulation from either tab.
 - [`ns2pro-daemon`](crates/ns2pro-daemon) runs the USB and Bluetooth replay
   on the session bus, independently of any client. A
   [systemd user unit](systemd/ns2pro-daemon.service) is available.
@@ -30,7 +30,7 @@ input testing.
 - [`hid-descriptor`](crates/hid-descriptor) parses short and long HID report
   descriptor items, interprets global and local state, and reports malformed input.
 
-Live device access and the input tester are still planned.
+Live device access is still planned.
 Run `cargo test -p ns2pro-protocol --locked` to check the decoder against
 the fixtures without hardware.
 
@@ -116,6 +116,20 @@ Bluetooth**. Stop the scan, select a controller, then choose **Connect** or
 
 Use Tab and Shift+Tab to move between controls, arrows to select a controller,
 and Space or Enter to activate a button. Hold Alt to show keyboard shortcuts.
+
+### Test controller input
+
+Open **Input tester** with Alt+I and start **USB replay** (Alt+U) or
+**Bluetooth replay** (Alt+B). Watch A light up and the left stick move
+right to X 1024. Disconnect returns the indicators to neutral. Try closing
+and reopening the app during replay to see the current session again.
+Alt+N returns to **Connections**.
+
+The tester follows Nintendo's physical button layout. **L click** and
+**R click** indicate stick presses. A diagonal lights two D-pad arrows.
+Raw stick coordinates are centered at zero, with positive X to the right and
+positive Y up. Highlights clear on release. **Last press** records even a
+tap shorter than a screen refresh and clears on disconnect or service loss.
 
 ### Run the CI checks
 

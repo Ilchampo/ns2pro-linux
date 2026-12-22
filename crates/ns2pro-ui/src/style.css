@@ -22,3 +22,21 @@
 .subtle { opacity: 0.82; }
 .notice { background: alpha(@theme_selected_bg_color, 0.12); border-radius: 10px; padding: 12px; }
 button { padding: 7px 14px; }
+
+.tester { padding: 14px; }
+.tester .axes { font-family: monospace; font-size: 0.9em; }
+.tester .cap {
+    min-width: 32px;
+    min-height: 32px;
+    background: alpha(@theme_fg_color, 0.065);
+    border: 1px solid alpha(@theme_fg_color, 0.18);
+    border-radius: 8px;
+    font-weight: bold;
+}
+.tester .face { border-radius: 50%; }
+.tester .pressed {
+    background: #006d65;
+    color: white;
+    border-color: #25d2b8;
+    box-shadow: inset 0 0 0 2px #25d2b8;
+}

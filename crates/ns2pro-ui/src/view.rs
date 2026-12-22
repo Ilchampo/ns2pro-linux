@@ -2,6 +2,7 @@ use gtk::{Align, Box, Button, DropDown, Label, Orientation::*, ProgressBar, prel
 use ns2pro_dbus::{Availability, Device, Snapshot, Source, Transport};
 
 use crate::model::{self, Action, Controls, transport_name};
+use crate::tester::Tester;
 
 fn label(text: &str, style: &str) -> Label {
     let label = Label::new(Some(text));
@@ -52,6 +53,7 @@ impl Guide {
 }
 
 pub struct View {
+    pub tester: Tester,
     pub source: Label,
     pub status: Label,
     pub battery: Label,
@@ -116,13 +118,29 @@ impl View {
 
         content.append(&notice);
 
+        let pages = gtk::Stack::new();
+        let connections = Box::new(Vertical, 16);
+        let tester = Tester::new();
+        pages
+            .add_titled(&connections, Some("connections"), "Co_nnections")
+            .set_use_underline(true);
+        pages
+            .add_titled(&tester.panel, Some("tester"), "_Input tester")
+            .set_use_underline(true);
+        let switcher = gtk::StackSwitcher::new();
+        switcher.set_stack(Some(&pages));
+        let bar = gtk::HeaderBar::new();
+        bar.set_title_widget(Some(&switcher));
+        window.set_titlebar(Some(&bar));
+        content.append(&pages);
+
         let header = Box::new(Horizontal, 8);
         let heading = label("Controllers", "section-title");
         heading.set_hexpand(true);
         header.append(&heading);
         let scan = Button::with_mnemonic("_Scan Bluetooth");
         header.append(&scan);
-        content.append(&header);
+        connections.append(&header);
 
         let group = Box::new(Vertical, 0);
         group.add_css_class("group");
@@ -149,7 +167,7 @@ impl View {
         let usb = Guide::new(&group, "drive-harddisk-usb-symbolic");
         group.append(&gtk::Separator::new(Horizontal));
         let bluetooth = Guide::new(&group, "bluetooth-symbolic");
-        content.append(&group);
+        connections.append(&group);
 
         let replay = row();
         replay.add_css_class("group");
@@ -165,6 +183,7 @@ impl View {
         content.append(&replay);
 
         Self {
+            tester,
             source,
             status,
             battery,
