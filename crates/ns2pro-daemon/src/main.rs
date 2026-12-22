@@ -1,3 +1,4 @@
+mod gamepad;
 mod playback;
 
 use std::{
@@ -69,7 +70,16 @@ impl Service {
 }
 
 fn main() -> ExitCode {
-    match async_io::block_on(run()) {
+    let mut args = std::env::args_os().skip(1);
+    let replay_uinput = match args.next() {
+        None => false,
+        Some(arg) if arg == "--replay-uinput" && args.next().is_none() => true,
+        _ => {
+            eprintln!("Usage: ns2pro-daemon [--replay-uinput]");
+            return ExitCode::FAILURE;
+        }
+    };
+    match async_io::block_on(run(replay_uinput)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             // Never log bus addresses, method arguments or controller data.
@@ -79,12 +89,12 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run() -> Result<(), &'static str> {
+async fn run(replay_uinput: bool) -> Result<(), &'static str> {
     let mut signals =
         Signals::new([Signal::Term, Signal::Int]).map_err(|_| "cannot watch signals")?;
     let (updates, changes) = async_channel::bounded(32);
     let (ticks, timers) = async_channel::bounded(1);
-    let state = Arc::new(Mutex::new(Playback::new(updates, ticks)));
+    let state = Arc::new(Mutex::new(Playback::new(updates, ticks, replay_uinput)));
     let bus = Builder::session()
         .map_err(|_| "no session bus")?
         .serve_at(PATH, Service(state.clone()))
@@ -140,10 +150,13 @@ async fn run() -> Result<(), &'static str> {
         lost.next().await;
         Err("lost session bus ownership")
     };
-    future::or(
+    let result = future::or(
         future::or(shutdown, disconnected),
         future::or(play, publish),
     )
-    .await?;
+    .await;
+    // Bus loss or a failed signal write can bypass signal-driven shutdown.
+    state.lock().unwrap().shutdown();
+    result?;
     bus.close().await.map_err(|_| "cannot close session bus")
 }

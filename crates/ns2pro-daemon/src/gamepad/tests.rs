@@ -1,0 +1,203 @@
+use super::*;
+use ns2pro_dbus::{Active, Transport};
+use std::sync::{Arc, Mutex};
+
+type Log = Arc<Mutex<Vec<Vec<InputEvent>>>>;
+
+fn record(log: &Log) -> io::Result<Writer> {
+    let log = log.clone();
+    Ok(Box::new(move |events| {
+        log.lock().unwrap().push(events.to_vec());
+        Ok(())
+    }))
+}
+
+fn held() -> Snapshot {
+    let mut state = Snapshot {
+        active: Some(Active {
+            transport: Transport::Usb,
+            connected: true,
+            device_id: Some(1),
+        }),
+        ..Snapshot::default()
+    };
+    state.input.pressed.push(Button::A);
+    state.input.left = (1024, 0);
+    state
+}
+
+#[test]
+fn each_physical_button_has_one_distinct_linux_key() {
+    let keys = [
+        Key::BTN_EAST,
+        Key::BTN_SOUTH,
+        Key::BTN_NORTH,
+        Key::BTN_WEST,
+        Key::BTN_TL,
+        Key::BTN_TR,
+        Key::BTN_TL2,
+        Key::BTN_TR2,
+        Key::BTN_THUMBL,
+        Key::BTN_THUMBR,
+        Key::BTN_START,
+        Key::BTN_SELECT,
+        Key::BTN_MODE,
+        Key::BTN_TRIGGER_HAPPY1,
+        Key::BTN_TRIGGER_HAPPY2,
+        Key::BTN_TRIGGER_HAPPY3,
+        Key::BTN_TRIGGER_HAPPY4,
+    ];
+    assert_eq!(keys.len(), Button::ALL.len());
+    for (&button, key) in Button::ALL.iter().zip(keys) {
+        let mut input = Snapshot::default().input;
+        input.pressed.push(button);
+        let events = Frame::from_input(&input).events(Some(&Frame::default()));
+        assert_eq!(events, [*KeyEvent::new(key, 1)], "{button:?}");
+    }
+}
+
+#[test]
+fn hats_include_diagonals_and_sticks_point_down_for_positive_y() {
+    let mut input = Snapshot::default().input;
+    input.left = (i16::MIN, i16::MAX);
+    input.right = (123, -456);
+    let hats = [
+        (0, 0),
+        (0, -1),
+        (1, -1),
+        (1, 0),
+        (1, 1),
+        (0, 1),
+        (-1, 1),
+        (-1, 0),
+        (-1, -1),
+    ];
+    assert_eq!(hats.len(), DPad::ALL.len());
+    for (&direction, (x, y)) in DPad::ALL.iter().zip(hats) {
+        input.dpad = direction;
+        assert_eq!(
+            Frame::from_input(&input).axes,
+            [-2048, -2047, 123, 456, x, y]
+        );
+    }
+}
+
+#[test]
+fn only_confirmed_missing_native_input_enables_live_output() {
+    for native in [None, Some(true), Some(false)] {
+        let mut state = held();
+        let mut output = Gamepad::new(true);
+        let log = Log::default();
+        for probe in [None, Some(true)] {
+            output
+                .update_with(&state, probe, || panic!("duplicate gamepad"))
+                .unwrap();
+        }
+        output
+            .update_with(&state, Some(false), || record(&log))
+            .unwrap();
+        state.input.charging = Some(true);
+        output
+            .update_with(&state, Some(false), || panic!("reopened"))
+            .unwrap();
+        // Native takeover, loss of certainty or unplug with stale held input.
+        if native == Some(false) {
+            state.active = None;
+        }
+        output
+            .update_with(&state, native, || panic!("reopened"))
+            .unwrap();
+        assert_eq!(Arc::strong_count(&log), 1);
+        let frames = log.lock().unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(
+            frames[1],
+            [
+                *KeyEvent::new(Key::BTN_EAST, 0),
+                *AbsoluteAxisEvent::new(Axis::ABS_X, 0)
+            ]
+        );
+    }
+}
+
+#[test]
+fn replay_is_opt_in_and_releases_once_on_disconnect_and_timeout() {
+    for &transport in Transport::ALL {
+        let log = Log::default();
+        let mut normal = Gamepad::new(false);
+        let mut output = Gamepad::new(true);
+        let mut opens = 0;
+        ns2pro_replay::replay(transport.into(), |_, controller| {
+            let mut state = Snapshot {
+                source: Source::Replay,
+                ..Snapshot::default()
+            };
+            state.update_controller(controller, None);
+            normal
+                .update_with(&state, Some(false), || {
+                    panic!("ordinary replay opened uinput")
+                })
+                .unwrap();
+            output
+                .update_with(&state, None, || {
+                    opens += 1;
+                    record(&log)
+                })
+                .unwrap();
+        })
+        .unwrap();
+        output
+            .update_with(&Snapshot::default(), None, || panic!("idle"))
+            .unwrap();
+        assert_eq!(opens, 1);
+        assert_eq!(Arc::strong_count(&log), 1);
+        let a = |v| *KeyEvent::new(Key::BTN_EAST, v);
+        let x = |v| *AbsoluteAxisEvent::new(Axis::ABS_X, v);
+        assert_eq!(
+            *log.lock().unwrap(),
+            [
+                vec![a(1)],
+                vec![x(1024)],
+                vec![a(0), x(0)],
+                vec![a(1)],
+                vec![a(0)]
+            ]
+        );
+    }
+}
+
+#[test]
+fn drop_releases_even_if_shutdown_was_interrupted() {
+    let log = Log::default();
+    let mut output = Gamepad::new(false);
+    output
+        .update_with(&held(), Some(false), || record(&log))
+        .unwrap();
+    drop(output);
+    assert_eq!(Arc::strong_count(&log), 1);
+    let frames = log.lock().unwrap();
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[1].len(), 2);
+    assert!(frames[1].iter().all(|e| e.value() == 0));
+}
+
+#[test]
+fn partial_write_attempts_full_reset_and_closes_even_if_reset_fails() {
+    let mut output = Gamepad::new(false);
+    let log = Log::default();
+    let error = output
+        .update_with(&held(), Some(false), || {
+            let mut write = record(&log)?;
+            Ok(Box::new(move |events| {
+                write(events)?;
+                Err(io::ErrorKind::BrokenPipe.into())
+            }))
+        })
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    assert_eq!(Arc::strong_count(&log), 1);
+    let frames = log.lock().unwrap();
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[1].len(), BUTTONS.len() + AXES.len());
+    assert!(frames[1].iter().all(|e| e.value() == 0));
+}

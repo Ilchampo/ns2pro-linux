@@ -208,7 +208,7 @@ impl Manager {
                 manager.pending.set(false);
                 manager.error.set(match result {
                     Ok(Ok(())) => None,
-                    Ok(Err(error)) => Some(model::error_message(error)),
+                    Ok(Err(error)) => Some(model::error_message(action, error)),
                     Err(_) => Some("The service did not respond. Check the connection."),
                 });
                 manager.render();
