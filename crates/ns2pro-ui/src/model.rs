@@ -29,8 +29,14 @@ impl Action {
     }
 }
 
-pub fn error_message(error: ServiceError) -> &'static str {
+pub fn error_message(action: Action, error: ServiceError) -> &'static str {
     match error {
+        ServiceError::PermissionDenied(_) if matches!(action, Action::Replay(_)) => {
+            "Check daemon access to /dev/uinput in the test VM or restart the daemon without --replay-uinput."
+        }
+        ServiceError::Unavailable(_) if matches!(action, Action::Replay(_)) => {
+            "Check that uinput is available in the test VM or restart the daemon without --replay-uinput."
+        }
         ServiceError::PermissionDenied(_) => {
             "Permission denied. Check your account’s device permissions."
         }

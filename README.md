@@ -11,8 +11,9 @@ input testing.
   tester. It shows connection and power readings, physical buttons, D-pad
   directions and both sticks. You can run either simulation from either tab.
 - [`ns2pro-daemon`](crates/ns2pro-daemon) runs the USB and Bluetooth replay
-  on the session bus, independently of any client. A
-  [systemd user unit](systemd/ns2pro-daemon.service) is available.
+  on the session bus, independently of any client. Replay sends no game input
+  by default. Developers can [test a virtual gamepad in a VM](crates/ns2pro-daemon#virtual-gamepad-test-in-an-isolated-vm).
+  A [systemd user unit](systemd/ns2pro-daemon.service) is available.
 - [`ns2pro-dbus`](crates/ns2pro-dbus) defines the session D-Bus API and
   async Rust client. Its tests run a temporary service on a private bus.
 - [`ns2pro-replay`](crates/ns2pro-replay) runs a complete simulated controller

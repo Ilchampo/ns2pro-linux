@@ -2,6 +2,16 @@ use super::*;
 use ns2pro_dbus::{Active, Availability, Device, PATH, SERVICE, ServiceError, Source};
 use zbus::object_server::SignalEmitter;
 
+#[test]
+fn replay_permission_errors_explain_how_to_restore_normal_replay() {
+    let denied = || ServiceError::PermissionDenied("private diagnostic".into());
+    let hint = model::error_message(Action::Replay(Transport::Usb), denied());
+    assert!(hint.contains("/dev/uinput"));
+    assert!(hint.contains("without --replay-uinput"));
+    assert!(!hint.contains("private diagnostic"));
+    assert!(!model::error_message(Action::Connect(8), denied()).contains("uinput"));
+}
+
 fn saved() -> Device {
     Device {
         id: 8,

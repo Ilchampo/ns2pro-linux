@@ -1,0 +1,189 @@
+//! One Linux output slot. The input is the core report already captured in
+//! the daemon snapshot, before any notifications can be dropped for slow clients.
+use std::io;
+
+use evdev::{
+    AbsInfo, AbsoluteAxisCode as Axis, AbsoluteAxisEvent, AttributeSet, BusType, InputEvent,
+    InputId, KeyCode as Key, KeyEvent, UinputAbsSetup, uinput::VirtualDevice,
+};
+use ns2pro_dbus::{Button, DPad, Input, Snapshot, Source};
+
+const BUTTONS: [(Button, Key); 17] = [
+    (Button::B, Key::BTN_SOUTH),
+    (Button::A, Key::BTN_EAST),
+    (Button::X, Key::BTN_NORTH),
+    (Button::Y, Key::BTN_WEST),
+    (Button::L, Key::BTN_TL),
+    (Button::R, Key::BTN_TR),
+    (Button::ZL, Key::BTN_TL2),
+    (Button::ZR, Key::BTN_TR2),
+    (Button::Minus, Key::BTN_SELECT),
+    (Button::Plus, Key::BTN_START),
+    (Button::Home, Key::BTN_MODE),
+    (Button::LeftStick, Key::BTN_THUMBL),
+    (Button::RightStick, Key::BTN_THUMBR),
+    (Button::Capture, Key::BTN_TRIGGER_HAPPY1),
+    (Button::C, Key::BTN_TRIGGER_HAPPY2),
+    (Button::GL, Key::BTN_TRIGGER_HAPPY3),
+    (Button::GR, Key::BTN_TRIGGER_HAPPY4),
+];
+
+const AXES: [(Axis, i32); 6] = [
+    (Axis::ABS_X, 2048),
+    (Axis::ABS_Y, 2048),
+    (Axis::ABS_RX, 2048),
+    (Axis::ABS_RY, 2048),
+    (Axis::ABS_HAT0X, 1),
+    (Axis::ABS_HAT0Y, 1),
+];
+
+#[derive(Default)]
+struct Frame {
+    keys: [bool; BUTTONS.len()],
+    axes: [i32; AXES.len()],
+}
+
+impl Frame {
+    fn from_input(input: &Input) -> Self {
+        use DPad::*;
+        let (x, y) = match input.dpad {
+            Neutral => (0, 0),
+            Up => (0, -1),
+            UpRight => (1, -1),
+            Right => (1, 0),
+            DownRight => (1, 1),
+            Down => (0, 1),
+            DownLeft => (-1, 1),
+            Left => (-1, 0),
+            UpLeft => (-1, -1),
+        };
+        // Linux points down. Widen before negating to avoid signed overflow.
+        let stick = |v: i16| i32::from(v).clamp(-2048, 2047);
+        Self {
+            keys: BUTTONS.map(|(button, _)| input.pressed.contains(&button)),
+            axes: [
+                stick(input.left.0),
+                -stick(input.left.1),
+                stick(input.right.0),
+                -stick(input.right.1),
+                x,
+                y,
+            ],
+        }
+    }
+
+    fn events(&self, previous: Option<&Self>) -> Vec<InputEvent> {
+        let mut events = Vec::new();
+        for (i, (_, key)) in BUTTONS.iter().enumerate() {
+            if previous.is_none_or(|old| old.keys[i] != self.keys[i]) {
+                events.push(*KeyEvent::new(*key, i32::from(self.keys[i])));
+            }
+        }
+        for (i, (axis, _)) in AXES.iter().enumerate() {
+            if previous.is_none_or(|old| old.axes[i] != self.axes[i]) {
+                events.push(*AbsoluteAxisEvent::new(*axis, self.axes[i]));
+            }
+        }
+        events
+    }
+}
+
+type Writer = Box<dyn FnMut(&[InputEvent]) -> io::Result<()> + Send>;
+
+fn open() -> io::Result<Writer> {
+    let keys: AttributeSet<_> = BUTTONS.iter().map(|&(_, key)| key).collect();
+    let mut builder = VirtualDevice::builder()?
+        .name("NS2Pro Virtual Gamepad")
+        .input_id(InputId::new(BusType::BUS_VIRTUAL, 0, 0, 1))
+        .with_keys(&keys)?;
+    for (axis, limit) in AXES {
+        let info = AbsInfo::new(0, -limit, limit, 0, 0, 0);
+        builder = builder.with_absolute_axis(&UinputAbsSetup::new(axis, info))?;
+    }
+    let mut device = builder.build()?;
+    Ok(Box::new(move |events| device.emit(events)))
+}
+
+struct Pad {
+    write: Writer,
+    last: Option<Frame>,
+}
+
+impl Pad {
+    fn send(&mut self, frame: Frame) -> io::Result<()> {
+        let events = frame.events(self.last.as_ref());
+        if !events.is_empty() {
+            // A failed write may already have applied part of a frame.
+            // In that case Drop must reset every capability.
+            self.last = None;
+            (self.write)(&events)?;
+            self.last = Some(frame);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Pad {
+    fn drop(&mut self) {
+        let _ = self.send(Frame::default());
+        // Dropping the writer closes the uinput fd even if the reset failed.
+    }
+}
+
+pub struct Gamepad {
+    replay: bool,
+    pad: Option<Pad>,
+}
+
+impl Gamepad {
+    pub fn new(replay: bool) -> Self {
+        Self { replay, pad: None }
+    }
+
+    /// Only a negative native probe for the selected live controller permits
+    /// fallback. An unknown result must never create a second input stream.
+    pub fn update(&mut self, state: &Snapshot, native_usable: Option<bool>) -> io::Result<()> {
+        self.update_with(state, native_usable, open)
+    }
+
+    fn update_with(
+        &mut self,
+        state: &Snapshot,
+        native_usable: Option<bool>,
+        create: impl FnOnce() -> io::Result<Writer>,
+    ) -> io::Result<()> {
+        let connected = state.active.as_ref().is_some_and(|active| active.connected);
+        let enabled = match state.source {
+            Source::Live => connected && native_usable == Some(false),
+            // One device for the entire development replay. Keep its slot
+            // neutral between scripted attempts so games needn't reopen it.
+            Source::Replay => self.replay,
+        };
+        if !enabled {
+            if let Some(mut pad) = self.pad.take() {
+                pad.send(Frame::default())?;
+            }
+            return Ok(());
+        }
+
+        // Take ownership until the write succeeds. On any error the pad
+        // releases its controls and closes before returning to the caller.
+        let mut pad = match self.pad.take() {
+            Some(pad) => pad,
+            None => Pad {
+                write: create()?,
+                last: Some(Frame::default()),
+            },
+        };
+        pad.send(if connected {
+            Frame::from_input(&state.input)
+        } else {
+            Frame::default()
+        })?;
+        self.pad = Some(pad);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

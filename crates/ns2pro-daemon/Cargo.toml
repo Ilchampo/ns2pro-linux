@@ -11,6 +11,7 @@ description = "Per-user NS2Pro controller service"
 async-channel = "2"
 async-io = "2"
 async-signal = "0.2"
+evdev = "0.13.2"
 futures-lite = "2"
 ns2pro-dbus = { path = "../ns2pro-dbus" }
 ns2pro-replay = { path = "../ns2pro-replay" }

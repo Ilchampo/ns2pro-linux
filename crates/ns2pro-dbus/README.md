@@ -72,7 +72,10 @@ Live discovery, connect, reconnect and forget require the corresponding
 backend to be ready. On backend loss the service ends its scan or session.
 Simulation requires no hardware or backend. It excludes live commands and
 discovery, keeps `Source::Replay` through simulated disconnects, and returns
-to neutral live state on stop or completion. It sends no input to games.
+to neutral live state on stop or completion. The default daemon
+sends no input to games. Only a daemon started with the development flag
+[`--replay-uinput`](../ns2pro-daemon#virtual-gamepad-test-in-an-isolated-vm)
+can send replay input to Linux. Clients cannot enable this through D-Bus.
 
 `ServiceError` variants below are the suffixes of the error prefix.
 Use the variant for decisions. The accompanying text is diagnostic.
