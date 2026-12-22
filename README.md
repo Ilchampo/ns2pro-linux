@@ -7,6 +7,9 @@ input testing.
 
 ## What works today
 
+- [`ns2pro-protocol`](crates/ns2pro-protocol) decodes USB reports and Bluetooth
+  LE notifications into button, D-pad, stick and battery readings. Its tests
+  use synthetic inputs for both the common and Pro Controller layouts.
 - [`ns2pro-core`](crates/ns2pro-core) tracks one USB or Bluetooth session
   from decoded input. It models buttons, the D-pad, sticks and battery state.
   Losing a connection releases held controls, clears power readings and
@@ -17,9 +20,9 @@ input testing.
 - [`hid-descriptor`](crates/hid-descriptor) parses short and long HID report
   descriptor items, interprets global and local state, and reports malformed input.
 
-The report decoder, live device access, daemon and desktop app are still planned.
-Run `cargo test -p ns2pro-core --locked` to exercise the state model without
-hardware.
+Live device access, the daemon and the desktop app are still planned.
+Run `cargo test -p ns2pro-protocol --locked` to check the decoder against
+the fixtures without hardware.
 
 ## Build and test on Debian 13
 

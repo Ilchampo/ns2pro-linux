@@ -12,6 +12,7 @@ fn held_inputs() -> Report {
         right_stick: Stick { x: -9, y: i16::MAX },
         power: Power {
             level: BatteryLevel::new(3, 4),
+            voltage_mv: Some(3850),
             charging: Some(false),
             external_power: Some(true),
         },

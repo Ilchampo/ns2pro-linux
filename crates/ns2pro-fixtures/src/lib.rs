@@ -64,6 +64,7 @@ fn pro_idle() -> [u8; 63] {
 fn powered(level: u8, external: bool, charging: bool) -> Power {
     Power {
         level: Some(BatteryLevel::new(level, 9).unwrap()),
+        voltage_mv: None,
         external_power: Some(external),
         charging: Some(charging),
     }
