@@ -40,8 +40,19 @@ download the dependencies pinned in [Cargo.lock](Cargo.lock).
 git clone https://github.com/Ilchampo/ns2pro-linux.git
 cd ns2pro-linux
 cargo build --workspace --locked
-cargo test --workspace --locked
-cargo clippy --workspace --all-targets --all-features --locked
+```
+
+### Run the CI checks
+
+[Rust CI](.github/workflows/ci.yml) runs these checks in a Debian 13 amd64
+container on pull requests and pushes to `main`. Documentation tests run
+separately because `--all-targets` skips them. Clippy warnings fail the check.
+
+```sh
+cargo fmt --all -- --check
+cargo test --workspace --all-targets --all-features --locked
+cargo test --workspace --doc --all-features --locked
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 ```
 
 In a clean Debian 13 amd64 container, all nine parser tests passed and
