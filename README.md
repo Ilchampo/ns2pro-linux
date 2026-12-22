@@ -7,10 +7,16 @@ input testing.
 
 ## What works today
 
-The workspace contains one library, [`hid-descriptor`](crates/hid-descriptor).
-It parses short and long HID report descriptor items, interprets global and
-local state, and reports malformed input. The daemon, desktop app and live
-controller support are still planned.
+- [`ns2pro-core`](crates/ns2pro-core) tracks one USB or Bluetooth session
+  from decoded input. It models buttons, the D-pad, sticks and battery state.
+  Losing a connection releases held controls, clears power readings and
+  prevents delayed events from changing a new session.
+- [`hid-descriptor`](crates/hid-descriptor) parses short and long HID report
+  descriptor items, interprets global and local state, and reports malformed input.
+
+The report decoder, live device access, daemon and desktop app are still planned.
+Run `cargo test -p ns2pro-core --locked` to exercise the state model without
+hardware.
 
 ## Build and test on Debian 13
 
@@ -55,8 +61,7 @@ cargo test --workspace --doc --all-features --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 ```
 
-In a clean Debian 13 amd64 container, all nine parser tests passed and
-Clippy reported no warnings. The tested Debian packages provided Rust 1.85.1,
+The tested Debian 13 amd64 packages provided Rust 1.85.1,
 Cargo 1.85.1, rustfmt 1.8.0, Clippy 0.1.85 and GCC 14.2.0.
 
 ## License
