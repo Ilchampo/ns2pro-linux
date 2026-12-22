@@ -1,8 +1,14 @@
-use super::{Adapter, Backend, COMPANY, Event, Issue};
+use super::{
+    Adapter, Backend, COMPANY, Event, Issue,
+    gatt::{Attempt, Fault, Link, Lost, Notifications},
+};
 use bluer::{
-    AdapterEvent, DiscoveryFilter, DiscoveryTransport, ErrorKind, InternalErrorKind, Session,
+    AdapterEvent, DeviceEvent, DeviceProperty, DiscoveryFilter, DiscoveryTransport, ErrorKind,
+    InternalErrorKind, Session,
+    gatt::remote::{Characteristic, Service},
 };
 use futures_lite::StreamExt;
+use ns2pro_protocol::{COMMON_UUID, PRO_UUID};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -111,4 +117,172 @@ impl Backend for Bluez {
             }
         }
     }
+}
+
+const INPUT_SERVICE: &str = "ab7de9be-89fe-49ad-828f-118f09df7fd0";
+const COMMAND: &str = "649d4ac9-8eb7-4e6c-af44-1ea54fe5f005";
+
+impl From<bluer::Error> for Fault {
+    fn from(error: bluer::Error) -> Self {
+        match error.kind {
+            ErrorKind::ServicesUnresolved | ErrorKind::NotFound => Self::Missing,
+            ErrorKind::DoesNotExist | ErrorKind::NotificationSessionStopped => Self::Lost,
+            ErrorKind::AuthenticationRejected | ErrorKind::AuthenticationFailed => Self::Denied,
+            _ if problem(error) == Issue::Denied => Self::Denied,
+            _ => Self::Failed,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Connection {
+    device: Option<bluer::Device>,
+    owned: bool,
+    service: Option<Service>,
+    input: Option<Characteristic>,
+    command: Option<Characteristic>,
+}
+
+impl Link for Connection {
+    async fn open(&mut self, attempt: &Attempt) -> Result<Lost, Fault> {
+        // A separate session scopes even a partially started subscription to
+        // this attempt. Never use a cached GATT handle from an earlier link.
+        let adapter = Session::new().await?.adapter(&attempt.adapter)?;
+        let device = adapter.device(bluer::Address(attempt.address))?;
+        let mut events = device.events().await?;
+        self.device = Some(device);
+        Ok(Box::pin(async move {
+            while let Some(DeviceEvent::PropertyChanged(change)) = events.next().await {
+                if matches!(
+                    change,
+                    DeviceProperty::Connected(false) | DeviceProperty::ServicesResolved(false)
+                ) {
+                    break;
+                }
+            }
+        }))
+    }
+
+    async fn connect(&mut self) -> Result<(), Fault> {
+        let device = self.device.as_ref().ok_or(Fault::Lost)?;
+        if !device.is_connected().await? {
+            // Disconnect also cancels a pending BlueZ Connect on timeout.
+            self.owned = true;
+            if let Err(error) = device.connect().await {
+                self.owned = false;
+                return Err(error.into());
+            }
+        }
+        Ok(())
+    }
+
+    async fn resolve(&mut self) -> Result<(), Fault> {
+        // BlueR waits for ServicesResolved before listing services.
+        for service in self.device.as_ref().ok_or(Fault::Lost)?.services().await? {
+            if service.uuid().await?.to_string() == INPUT_SERVICE {
+                self.service = Some(service);
+                return Ok(());
+            }
+        }
+        Err(Fault::Missing)
+    }
+
+    async fn channels(&mut self) -> Result<&'static str, Fault> {
+        let mut common = None;
+        let mut pro = None;
+        let service = self.service.as_ref().ok_or(Fault::Missing)?;
+        for characteristic in service.characteristics().await? {
+            match characteristic.uuid().await?.to_string().as_str() {
+                COMMAND if characteristic.flags().await?.write_without_response => {
+                    self.command = Some(characteristic)
+                }
+                PRO_UUID if characteristic.flags().await?.notify => pro = Some(characteristic),
+                COMMON_UUID if characteristic.flags().await?.notify => {
+                    common = Some(characteristic)
+                }
+                _ => (),
+            }
+        }
+        self.command.as_ref().ok_or(Fault::Missing)?;
+        let uuid = if pro.is_some() { PRO_UUID } else { COMMON_UUID };
+        self.input = Some(pro.or(common).ok_or(Fault::Missing)?);
+        Ok(uuid)
+    }
+
+    async fn subscribe(&self) -> Result<Notifications, Fault> {
+        let input = self.input.as_ref().ok_or(Fault::Missing)?;
+        Ok(Box::pin(input.notify().await?))
+    }
+
+    async fn write(&self, command: &[u8]) -> Result<(), Fault> {
+        self.command
+            .as_ref()
+            .ok_or(Fault::Missing)?
+            .write(command)
+            .await?;
+        Ok(())
+    }
+
+    fn native(&self) -> Result<bool, Fault> {
+        let address = self.device.as_ref().ok_or(Fault::Lost)?.address();
+        native_gamepad(&address.to_string()).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                Fault::Denied
+            } else {
+                Fault::Failed
+            }
+        })
+    }
+
+    async fn close(&mut self) -> Result<(), Fault> {
+        // BlueR schedules StopNotify when the stream drops. Give that task
+        // a turn to send it before requesting a device disconnect.
+        tokio::task::yield_now().await;
+        if self.owned {
+            self.device
+                .as_ref()
+                .ok_or(Fault::Lost)?
+                .disconnect()
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+// Only inspect evdev nodes identified by sysfs as this Bluetooth model.
+// A missing unique ID cannot distinguish two such controllers. Prefer a
+// working native device in that case rather than duplicating its events.
+fn native_gamepad(address: &str) -> std::io::Result<bool> {
+    use std::{fs, path::Path};
+    for entry in fs::read_dir("/sys/class/input")? {
+        let entry = entry?;
+        if !entry.file_name().as_encoded_bytes().starts_with(b"event") {
+            continue;
+        }
+        let device = entry.path().join("device");
+        let identity = || -> std::io::Result<Option<String>> {
+            if fs::read_to_string(device.join("id/bustype"))?.trim() != "0005"
+                || fs::read_to_string(device.join("id/vendor"))?.trim() != "057e"
+                || fs::read_to_string(device.join("id/product"))?.trim() != "2069"
+            {
+                return Ok(None);
+            }
+            fs::read_to_string(device.join("uniq")).map(Some)
+        };
+        let unique = match identity() {
+            Ok(Some(unique)) => unique,
+            Ok(None) => continue,
+            // Unrelated input nodes can disappear while walking sysfs.
+            Err(_) if !device.try_exists()? => continue,
+            Err(error) => return Err(error),
+        };
+        if !unique.trim().is_empty() && !unique.trim().eq_ignore_ascii_case(address) {
+            continue;
+        }
+        let node = Path::new("/dev/input").join(entry.file_name());
+        if crate::gamepad::native(&node, evdev::BusType::BUS_BLUETOOTH)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

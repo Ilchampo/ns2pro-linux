@@ -12,7 +12,7 @@ input testing.
   directions and both sticks. You can run either simulation from either tab.
 - [`ns2pro-daemon`](crates/ns2pro-daemon) detects the official Switch 2 Pro
   over [USB](crates/ns2pro-daemon#live-usb-preview) and supports
-  [Bluetooth LE discovery](crates/ns2pro-daemon#bluetooth-le-discovery).
+  [live Bluetooth LE input](crates/ns2pro-daemon#live-bluetooth-le-preview).
   It runs USB and Bluetooth simulations on the session bus. Replay sends no game input
   by default. Developers can [test a virtual gamepad in a VM](crates/ns2pro-daemon#virtual-gamepad-test-in-an-isolated-vm).
   A [systemd user unit](systemd/ns2pro-daemon.service) is available.
@@ -33,9 +33,9 @@ input testing.
 - [`hid-descriptor`](crates/hid-descriptor) parses short and long HID report
   descriptor items, interprets global and local state, and reports malformed input.
 
-USB input and Bluetooth discovery are previews tested with scripted I/O.
-Physical controller validation is pending. Bluetooth gameplay and live
-Bluetooth input are still in development.
+Live USB and Bluetooth input are previews tested with scripted I/O.
+Physical controller validation is pending. Bluetooth connections are manual.
+Saved pairing and automatic reconnection are still in development.
 Run `cargo test -p ns2pro-protocol --locked` to check the decoder against
 the fixtures without hardware.
 
@@ -121,12 +121,13 @@ startup or attachment. **Detected** means it found the controller.
 to end the daemon session and **Connect** to retry with the cable attached.
 Disconnect before starting a simulation.
 
-For Bluetooth discovery, use Debian’s `bluez` service and a powered Bluetooth
+For live Bluetooth, use Debian’s `bluez` service and a powered Bluetooth
 LE adapter. Hold the controller’s sync button until its lights flash, choose
 **Scan Bluetooth**, pick a result and press **Select** within 30 seconds.
-**Select** stops discovery and keeps the choice in daemon memory.
-**Stop scan** cancels and clears results. Selection leaves the controller
-disconnected until live Bluetooth input is implemented.
+**Stop scan** cancels and clears results. **Select** ends the scan and keeps
+the choice in memory. Press **Connect** to start input. **Connected** means
+the daemon received a stream of valid reports and selected a gamepad output.
+Use **Disconnect** to cancel or stop, then **Connect** to retry.
 
 Use Tab and Shift+Tab to move between controls, arrows to select a controller,
 and Space or Enter to activate a button. Hold Alt to show keyboard shortcuts.

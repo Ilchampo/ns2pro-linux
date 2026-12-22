@@ -46,7 +46,7 @@ hidraw and evdev nodes, the USB device for configuration, and `/dev/uinput`
 when fallback is needed. The daemon installs no permission rules. Keep it
 unprivileged. A charge-only cable will not expose the USB device.
 
-## Bluetooth LE discovery
+## Live Bluetooth LE preview
 
 Use Debian’s stock `bluez` service and a powered Bluetooth LE adapter.
 The daemon checks availability every four seconds while idle. It uses
@@ -58,11 +58,13 @@ in name order. The UI talks only to the daemon on the session bus.
 2. Hold the sync button until the lights flash. Choose **Scan Bluetooth**.
 3. Pick a controller and press **Select**. The daemon stops its scan and
    keeps only the selected Bluetooth result. The choice stays in memory
-   until another scan, replay, adapter change or daemon exit. Live GATT
-   connection, notifications and saved pairings are future work.
-4. To cancel, press **Stop scan**. Cancellation and the 30-second timeout
-   discard all scan results. Other applications can keep scanning through
-   their own [BlueZ discovery sessions](https://bluez.readthedocs.io/en/latest/adapter-api/).
+   until another scan, replay, adapter change or daemon exit.
+   **Stop scan** and the 30-second scan timeout discard all results.
+   Other applications can keep their own
+   [BlueZ discovery sessions](https://bluez.readthedocs.io/en/latest/adapter-api/).
+4. Press **Connect**. Wait for **Connected**, then check buttons, sticks and
+   available battery readings in the tester. Use **Disconnect** to cancel
+   setup or end input. Retry with **Connect** or rescan if the address changed.
 
 The worker requires a signal strength reading to exclude cached entries
 without one. It checks company ID `0x0553` and the little-endian Nintendo
@@ -79,6 +81,38 @@ Bluetooth in desktop settings. If the service is unavailable, check
 `systemctl status bluetooth.service`. Check system bus permissions for
 access errors. The daemon never changes adapter power, discoverability,
 pairing or trust settings.
+
+### Connection and hardware checks
+
+The daemon allows 10 seconds for a new connection and 5 seconds per setup
+step. It waits for resolved services and looks up the Nintendo service and
+characteristics by [GATT UUID](https://github.com/ndeadly/switch2_controller_research/blob/master/bluetooth_interface.md#gatt-attributes).
+It prefers the Pro input characteristic (report `0x09`) and uses the common
+one (`0x05`) if Pro notifications are unavailable during discovery.
+After [subscribing](https://docs.rs/bluer/0.17.4/bluer/gatt/remote/struct.Characteristic.html#method.notify),
+it writes command `0x0c` with subcommands `0x02`, `0x04` and feature
+mask `0x2f` without response. This minimal sequence is based on the
+[Switch2BTLink implementation](https://github.com/KumuIi/Switch2BTLink/blob/main/switch2pro_core.py).
+
+The first valid report alone could be cached. A second valid report plus a
+working gamepad output establishes readiness. A malformed notification,
+link loss or two seconds without input ends the session. The daemon clears
+controls and power, releases its notification subscription and disconnects
+only links it initiated. Diagnostics identify the failing step and a short
+reason in the journal. They omit device addresses, packets and pairing data.
+
+Verify these assumptions with an official controller on Debian 13 amd64.
+
+- Check whether stock BlueZ resolves services in sync mode without explicit
+  pairing and permits notification and command access as a desktop user.
+- Confirm the UUIDs, flags, feature mask and write order. Check that the
+  negotiated MTU delivers complete 63-byte values without a USB report ID.
+  Verify continuous input at rest and whether the Pro characteristic streams
+  when both characteristics are present.
+- Compare buttons, both sticks and available charging and battery data with
+  USB. Check for a single gamepad with native input or the uinput fallback.
+- Try sleep, loss during setup, cancellation and manual retry. Check for
+  stuck controls, leftover subscriptions and duplicate input after retry.
 
 ## Try it with busctl
 
@@ -101,7 +135,9 @@ handle. Use `controller_call Disconnect` to stop or cancel, then
 For Bluetooth discovery, run `controller_call StartDiscovery`, then
 `controller_call GetSnapshot`. During the scan use `controller_call Connect t "$id"`
 with a Bluetooth result handle to select it, or `controller_call StopDiscovery`
-to cancel. Use `controller_call GetBluetoothIssue` for adapter diagnostics.
+to cancel. After selection run `controller_call Connect t "$id"` again to start
+input. Use `controller_call Disconnect` to end it. Check
+`controller_call GetBluetoothIssue` for adapter or connection diagnostics.
 
 Start simulation only when idle. Use `0` for USB or `1` for Bluetooth LE. Run `controller_call StopSimulation`
 during playback to cancel it. To see all the signals, start

@@ -60,10 +60,10 @@ The service validates every request, even if the UI enabled it earlier.
 | Method | USB | Bluetooth LE |
 | --- | --- | --- |
 | `GetSnapshot()` | Always available while the service runs | Same |
-| `GetBluetoothIssue()` | Independent of USB | Optional adapter diagnostic, described below |
+| `GetBluetoothIssue()` | Independent of USB | Optional adapter or connection diagnostic, described below |
 | `StartDiscovery()`, `StopDiscovery()` | Hotplug is automatic. These calls only control Bluetooth. | Start with a ready adapter while idle. Stop during a scan. An empty list is valid. |
-| `Connect(id: t)` | Select a present data device while idle. A charging cable alone is insufficient. | Select one result during discovery and end the scan. Live GATT input is pending. |
-| `Disconnect()` | End or cancel the active live session. The cable can stay attached. | End or cancel the live connection and retain pairing. |
+| `Connect(id: t)` | Select a present data device while idle. A charging cable alone is insufficient. | Select one result during discovery and end the scan. Call again with the selected handle to connect or retry. |
+| `Disconnect()` | End or cancel the active live session. The cable can stay attached. | End or cancel the live connection and retain the selection. |
 | `Reconnect(id: t)` | Unsupported. Reattach or use Connect on a present device. | Reconnect a saved device while idle. |
 | `Forget(id: t)` | Unsupported | Remove a disconnected saved device and invalidate its handle. |
 | `StartSimulation(transport: u)` | Replay USB while idle | Replay Bluetooth while idle |
@@ -78,19 +78,26 @@ Bluetooth `Ready` means a powered adapter is available for discovery.
 `StartDiscovery` clears the previous selection. Only a current Bluetooth
 handle can be selected during the scan. Selection leaves one unsaved
 Bluetooth entry, clears `discovering` and keeps `active` absent.
+A second `Connect` starts GATT setup. The active session stays connecting
+until two valid notifications arrive and gamepad output succeeds. On failure,
+`active` clears and the selection remains available for a manual retry.
 `StopDiscovery` or 30 seconds without selection clears all Bluetooth
 results. USB handles remain valid. Saved-device operations are planned.
 
 The optional v1 method `GetBluetoothIssue()` returns an array of zero or one
 unsigned integer (`au`). An empty result means no known problem. Codes are
 unavailable service or scan failure (0), missing adapter (1), disabled (2)
-and permission denied (3). Clients can fall back to the existing availability
-field on older daemons. A change of issue advances the snapshot revision.
+and permission denied (3). Connection failures identify the stage even
+when the adapter stays ready. Codes cover connecting (4), service resolution
+(5), characteristic discovery (6), subscription (7), initialization (8),
+reports (9) and gamepad output (10). A retry or new scan clears the previous
+failure. Clients can fall back to the existing availability field on older
+daemons. A change of issue advances the snapshot revision.
 
 On backend loss the service ends its scan or session.
 Simulation requires no hardware or backend. It excludes live commands and
 discovery, keeps `Source::Replay` through simulated disconnects, and returns
-to neutral live state on stop or completion. The default daemon
+to neutral live state on stop or completion. By default replay
 sends no input to games. Only a daemon started with the development flag
 [`--replay-uinput`](../ns2pro-daemon#virtual-gamepad-test-in-an-isolated-vm)
 can send replay input to Linux. Clients cannot enable this through D-Bus.
@@ -127,7 +134,7 @@ readings. Incompatible changes require a new interface version.
   same owner.
 - Optional active session (`a(ubat)`) contains transport, connected flag and
   optional live device handle. Absent means disconnected. False means
-  connecting until the first valid input. Replay omits the handle.
+  connecting while waiting for input and output readiness. Replay omits the handle.
 - Input contains pressed physical buttons, D-pad, left and right signed
   (X, Y) axes, optional (remaining, capacity) battery units, millivolts,
   external power and charging. Each power field is independently optional.

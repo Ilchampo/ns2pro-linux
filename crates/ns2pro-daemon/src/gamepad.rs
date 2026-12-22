@@ -90,6 +90,45 @@ impl Frame {
 
 type Writer = Box<dyn FnMut(&[InputEvent]) -> io::Result<()> + Send>;
 
+pub fn native(path: &std::path::Path, bus: BusType) -> io::Result<bool> {
+    let device = evdev::Device::from_fd(std::fs::File::open(path)?.into())?;
+    let id = device.input_id();
+    if id.bus_type() != bus || id.vendor() != 0x057e || id.product() != 0x2069 {
+        return Ok(false);
+    }
+    let keys = [
+        Key::BTN_SOUTH,
+        Key::BTN_EAST,
+        Key::BTN_NORTH,
+        Key::BTN_WEST,
+        Key::BTN_TL,
+        Key::BTN_TR,
+        Key::BTN_TL2,
+        Key::BTN_TR2,
+    ];
+    let axes = [
+        Axis::ABS_X,
+        Axis::ABS_Y,
+        Axis::ABS_RX,
+        Axis::ABS_RY,
+        Axis::ABS_HAT0X,
+        Axis::ABS_HAT0Y,
+    ];
+    if device
+        .supported_keys()
+        .is_some_and(|set| keys.iter().all(|k| set.contains(*k)))
+        && device
+            .supported_absolute_axes()
+            .is_some_and(|set| axes.iter().all(|a| set.contains(*a)))
+    {
+        // Require working kernel state queries, even with the controls at rest.
+        device.get_key_state()?;
+        device.get_abs_state()?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 fn open() -> io::Result<Writer> {
     let keys: AttributeSet<_> = BUTTONS.iter().map(|&(_, key)| key).collect();
     let mut builder = VirtualDevice::builder()?

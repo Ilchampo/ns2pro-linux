@@ -141,6 +141,15 @@ impl TestService {
             self.0.discovering = false;
             return self.publish(&emitter).await;
         }
+        if id == 9 {
+            self.0.active = Some(Active {
+                transport: Transport::Bluetooth,
+                connected: false,
+                device_id: Some(id),
+            });
+            self.publish(&emitter).await?;
+            return Ok(());
+        }
         assert_eq!(id, 4);
         Err(ServiceError::PermissionDenied("private diagnostic".into()))
     }
@@ -273,9 +282,15 @@ async fn exercise() {
     assert!(view.connection.label().unwrap().contains("Select"));
     view.connection.emit_clicked();
     until(|| !manager.state.borrow().discovering && !manager.pending.get()).await;
-    assert_eq!(view.connection.label().unwrap(), "Selected");
-    assert!(!view.connection.is_sensitive());
+    assert!(view.connection.label().unwrap().contains("Connect"));
+    assert!(view.connection.is_sensitive());
     assert_eq!(view.status.text(), "Disconnected");
+    view.connection.emit_clicked();
+    until(|| manager.state.borrow().active.is_some() && !manager.pending.get()).await;
+    assert_eq!(view.status.text(), "Connecting…");
+    assert!(!view.play_ble.is_sensitive());
+    view.connection.emit_clicked();
+    until(|| manager.state.borrow().active.is_none() && !manager.pending.get()).await;
     view.play_usb.emit_clicked();
     until(|| view.stop.is_visible() && !manager.pending.get()).await;
     assert_eq!(view.source.text(), "SIMULATED  ·  USB");

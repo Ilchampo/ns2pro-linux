@@ -13,8 +13,8 @@ const STEP: Duration = Duration::from_millis(250);
 pub struct Playback {
     pub current: Snapshot,
     pub bluetooth: crate::bluetooth::Discovery,
-    gamepad: Gamepad,
-    controller: Controller,
+    pub(crate) gamepad: Gamepad,
+    pub(crate) controller: Controller,
     usb: Option<(u64, Session)>,
     pending: VecDeque<Snapshot>,
     updates: Sender<Snapshot>,
@@ -46,8 +46,8 @@ impl Playback {
             Err(ServiceError::Busy("simulation in progress".into()))
         } else if self.current.discovering {
             Err(ServiceError::Busy("Bluetooth discovery in progress".into()))
-        } else if self.usb.is_some() {
-            Err(ServiceError::Busy("USB session in progress".into()))
+        } else if self.current.active.is_some() {
+            Err(ServiceError::Busy("controller session in progress".into()))
         } else {
             Ok(())
         }
@@ -103,9 +103,7 @@ impl Playback {
             .iter()
             .any(|d| d.id == id && d.transport == Transport::Bluetooth)
         {
-            return Err(ServiceError::Unsupported(
-                "Bluetooth input is not available yet".into(),
-            ));
+            return self.connect_bluetooth(id);
         }
         if self.current.devices.is_empty() {
             return Err(ServiceError::Unavailable("no controller".into()));
@@ -193,6 +191,8 @@ impl Playback {
         if let Some((_, session)) = self.usb_request() {
             self.usb_failed(&session, usb::Error::Cancelled);
             Ok(())
+        } else if self.disconnect_bluetooth() {
+            Ok(())
         } else {
             self.require_idle()?;
             Err(ServiceError::InvalidState("no live controller".into()))
@@ -268,7 +268,7 @@ impl Playback {
     pub fn shutdown(&mut self) {
         if self.current.source == Source::Replay {
             let _ = self.stop();
-        } else if self.usb.is_some() {
+        } else if self.current.active.is_some() {
             let _ = self.disconnect();
         }
         if self.current.discovering {
