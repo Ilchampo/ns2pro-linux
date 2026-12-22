@@ -8,12 +8,12 @@ fail() { echo "$*" >&2; exit 1; }
 [[ $# == 1 && ( $1 == closed || $1 == running ) ]] || fail "Usage: play-sdl closed|running"
 
 check_steam() {
-    local observed=closed
-    if pgrep -x -u "$UID" steam >/dev/null; then
-        observed=running
-    elif [[ $? != 1 ]]; then
-        fail "Cannot check the Steam process."
-    fi
+    # A zombie can retain the Steam process name after the client exits.
+    local observed
+    observed=$(ps -u "$UID" -o stat=,comm= | mawk '
+        $1 !~ /^Z/ && $2 == "steam" && NF == 2 { running = 1 }
+        END { print running ? "running" : "closed" }
+    ') || fail "Cannot check the Steam process."
     [[ $observed == "$1" ]] || fail "Steam appears $observed. Discard this run and check the client."
 }
 
