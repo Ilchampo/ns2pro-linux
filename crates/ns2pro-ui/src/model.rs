@@ -6,6 +6,7 @@ use ns2pro_dbus::{
 pub enum Action {
     Discover,
     StopDiscovery,
+    Select(u64),
     Connect(u64),
     Reconnect(u64),
     Disconnect,
@@ -19,7 +20,7 @@ impl Action {
         match self {
             Self::Discover => service.start_discovery().await,
             Self::StopDiscovery => service.stop_discovery().await,
-            Self::Connect(id) => service.connect(id).await,
+            Self::Select(id) | Self::Connect(id) => service.connect(id).await,
             Self::Reconnect(id) => service.reconnect(id).await,
             Self::Disconnect => service.disconnect().await,
             Self::Forget(id) => service.forget(id).await,
@@ -77,6 +78,9 @@ pub fn controls(state: &Snapshot, selected: Option<&Device>) -> Controls {
         controls.connection = Some(Action::Disconnect);
     } else if state.discovering {
         controls.discovery = Some(Action::StopDiscovery);
+        if let Some(device) = selected.filter(|d| d.transport == Transport::Bluetooth && !d.saved) {
+            controls.connection = Some(Action::Select(device.id));
+        }
     } else {
         controls.can_replay = true;
         if state.bluetooth == Availability::Ready {
@@ -88,13 +92,9 @@ pub fn controls(state: &Snapshot, selected: Option<&Device>) -> Controls {
                 Transport::Usb => {
                     controls.connection = Some(Action::Connect(device.id));
                 }
-                Transport::Bluetooth if state.bluetooth == Availability::Ready => {
-                    if device.saved {
-                        controls.connection = Some(Action::Reconnect(device.id));
-                        controls.forget = Some(Action::Forget(device.id));
-                    } else {
-                        controls.connection = Some(Action::Connect(device.id));
-                    }
+                Transport::Bluetooth if state.bluetooth == Availability::Ready && device.saved => {
+                    controls.connection = Some(Action::Reconnect(device.id));
+                    controls.forget = Some(Action::Forget(device.id));
                 }
                 _ => {}
             }
@@ -157,5 +157,17 @@ pub fn guidance(transport: Transport, availability: Availability) -> &'static st
         (Transport::Bluetooth, Availability::Unavailable) => {
             "Turn on Bluetooth and check that your adapter and BlueZ are running."
         }
+    }
+}
+
+pub fn bluetooth_recovery(issue: ns2pro_dbus::BluetoothIssue) -> &'static str {
+    use ns2pro_dbus::BluetoothIssue::*;
+    match issue {
+        Missing => "Connect a Bluetooth LE adapter and wait for it to appear.",
+        Disabled => "Turn on Bluetooth in your desktop settings, then scan again.",
+        Unavailable => {
+            "Check that the BlueZ Bluetooth service is running and supports LE scanning."
+        }
+        Denied => "Check your account’s Bluetooth permissions and try again.",
     }
 }

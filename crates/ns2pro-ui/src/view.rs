@@ -61,6 +61,7 @@ pub struct View {
     pub notice: Label,
     usb: Guide,
     bluetooth: Guide,
+    pub bluetooth_issue: std::cell::Cell<Option<ns2pro_dbus::BluetoothIssue>>,
     pub empty: Label,
     selection: Box,
     pub devices: DropDown,
@@ -191,6 +192,7 @@ impl View {
             notice,
             usb,
             bluetooth,
+            bluetooth_issue: Default::default(),
             empty,
             selection,
             devices,
@@ -267,10 +269,26 @@ impl View {
             );
         }
         self.bluetooth.show(Transport::Bluetooth, state.bluetooth);
-        if state.discovering && !state.devices.is_empty() {
+        let has_result = state
+            .devices
+            .iter()
+            .any(|d| d.transport == Transport::Bluetooth && !d.saved);
+        if state.discovering {
+            self.bluetooth.detail.set_text(if has_result {
+                "Choose a controller and press Select to stop scanning."
+            } else {
+                "Scanning for 30 seconds. Hold the sync button until the lights flash."
+            });
+        } else if has_result {
             self.bluetooth
                 .detail
-                .set_text("Stop the scan to connect to a controller.");
+                .set_text("Controller selected. Live Bluetooth input is not available yet.");
+        } else if online && state.bluetooth == Availability::Unavailable {
+            if let Some(issue) = self.bluetooth_issue.get() {
+                self.bluetooth
+                    .detail
+                    .set_text(model::bluetooth_recovery(issue));
+            }
         }
         self.scan.set_label(if state.discovering {
             "_Stop scan"
@@ -299,6 +317,8 @@ impl View {
         self.devices
             .set_sensitive(!pending && !confirming && state.active.is_none());
         self.connection.set_label(match controls.connection {
+            Some(Action::Select(_)) => "_Select",
+            None if has_result && !state.discovering => "Selected",
             Some(Action::Disconnect) => "_Disconnect",
             Some(Action::Reconnect(_)) => "_Reconnect",
             _ => "_Connect",

@@ -4,9 +4,10 @@ From the repository root, run `cargo run --locked -p ns2pro-daemon` as your
 desktop user. The daemon claims one name on the session bus. A second copy
 exits with an error. Press Ctrl+C to stop the foreground process.
 
-The default daemon monitors USB. Live Bluetooth is still unavailable.
+The default daemon monitors USB and checks for a powered Bluetooth adapter.
+It scans for nearby devices only on request.
 Use `cargo run --locked -p ns2pro-daemon -- --replay-only` to skip device
-discovery. Both replay flags disable physical USB access. Only
+discovery. Both replay flags disable USB and BlueZ access. Only
 `--replay-uinput` sends simulated input to games.
 
 ## Live USB preview
@@ -45,6 +46,40 @@ hidraw and evdev nodes, the USB device for configuration, and `/dev/uinput`
 when fallback is needed. The daemon installs no permission rules. Keep it
 unprivileged. A charge-only cable will not expose the USB device.
 
+## Bluetooth LE discovery
+
+Use Debian’s stock `bluez` service and a powered Bluetooth LE adapter.
+The daemon checks availability every four seconds while idle. It uses
+[BlueR](https://docs.rs/bluer/0.17.4/bluer/struct.Adapter.html#method.discover_devices_with_changes)
+on the system bus and requests an LE scan on the first powered adapter
+in name order. The UI talks only to the daemon on the session bus.
+
+1. Disconnect an active USB session and stop any simulation.
+2. Hold the sync button until the lights flash. Choose **Scan Bluetooth**.
+3. Pick a controller and press **Select**. The daemon stops its scan and
+   keeps only the selected Bluetooth result. The choice stays in memory
+   until another scan, replay, adapter change or daemon exit. Live GATT
+   connection, notifications and saved pairings are future work.
+4. To cancel, press **Stop scan**. Cancellation and the 30-second timeout
+   discard all scan results. Other applications can keep scanning through
+   their own [BlueZ discovery sessions](https://bluez.readthedocs.io/en/latest/adapter-api/).
+
+The worker requires a signal strength reading to exclude cached entries
+without one. It checks company ID `0x0553` and the little-endian Nintendo
+vendor and Pro product IDs (`057e:2069`) at offsets 3 and 5 in the
+[manufacturer payload](https://github.com/rixhal/switch2-bt/blob/master/SMP_RESEARCH.md#switch-2-advertising-format).
+Repeated advertisements from one address share a handle within a scan.
+The UI receives a numbered label and an opaque handle. Device names,
+addresses and advertisement bytes stay out of snapshots and logs.
+These identifiers filter candidates and cannot authenticate hardware.
+Check discovery and address stability with a physical controller in sync mode.
+
+For a missing adapter, attach a Bluetooth LE adapter. If disabled, enable
+Bluetooth in desktop settings. If the service is unavailable, check
+`systemctl status bluetooth.service`. Check system bus permissions for
+access errors. The daemon never changes adapter power, discoverability,
+pairing or trust settings.
+
 ## Try it with busctl
 
 In another terminal in the same desktop session, define a shell helper for
@@ -62,6 +97,11 @@ controller_call GetSnapshot
 For live USB, use `controller_call GetSnapshot` to find the current device
 handle. Use `controller_call Disconnect` to stop or cancel, then
 `controller_call Connect t "$id"` with that handle to retry.
+
+For Bluetooth discovery, run `controller_call StartDiscovery`, then
+`controller_call GetSnapshot`. During the scan use `controller_call Connect t "$id"`
+with a Bluetooth result handle to select it, or `controller_call StopDiscovery`
+to cancel. Use `controller_call GetBluetoothIssue` for adapter diagnostics.
 
 Start simulation only when idle. Use `0` for USB or `1` for Bluetooth LE. Run `controller_call StopSimulation`
 during playback to cancel it. To see all the signals, start

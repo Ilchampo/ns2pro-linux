@@ -12,6 +12,7 @@ const STEP: Duration = Duration::from_millis(250);
 
 pub struct Playback {
     pub current: Snapshot,
+    pub bluetooth: crate::bluetooth::Discovery,
     gamepad: Gamepad,
     controller: Controller,
     usb: Option<(u64, Session)>,
@@ -28,6 +29,7 @@ impl Playback {
     ) -> Self {
         Self {
             current: Snapshot::default(),
+            bluetooth: Default::default(),
             gamepad: Gamepad::new(replay_uinput),
             controller: Controller::default(),
             usb: None,
@@ -42,6 +44,8 @@ impl Playback {
             Err(ServiceError::Unavailable("service stopping".into()))
         } else if self.current.source == Source::Replay {
             Err(ServiceError::Busy("simulation in progress".into()))
+        } else if self.current.discovering {
+            Err(ServiceError::Busy("Bluetooth discovery in progress".into()))
         } else if self.usb.is_some() {
             Err(ServiceError::Busy("USB session in progress".into()))
         } else {
@@ -53,7 +57,15 @@ impl Playback {
         self.updates.is_closed()
     }
 
-    pub fn usb_devices(&mut self, devices: Vec<Device>, attached: Option<u64>) {
+    pub fn usb_devices(&mut self, mut devices: Vec<Device>, attached: Option<u64>) {
+        let no_usb = devices.is_empty();
+        devices.extend(
+            self.current
+                .devices
+                .iter()
+                .filter(|d| d.transport == Transport::Bluetooth)
+                .cloned(),
+        );
         if self.current.devices == devices {
             return;
         }
@@ -69,11 +81,11 @@ impl Playback {
                 return;
             }
         }
-        if self.current.devices.is_empty() {
+        if no_usb {
             self.current.usb = Availability::Unavailable;
         }
         if let Some(id) = attached {
-            if self.connect(id).is_ok() {
+            if !self.current.discovering && self.connect(id).is_ok() {
                 return;
             }
         }
@@ -81,9 +93,22 @@ impl Playback {
     }
 
     pub fn connect(&mut self, id: u64) -> Result<(), ServiceError> {
+        if self.current.discovering {
+            return self.select_bluetooth(id);
+        }
         self.require_idle()?;
+        if self
+            .current
+            .devices
+            .iter()
+            .any(|d| d.id == id && d.transport == Transport::Bluetooth)
+        {
+            return Err(ServiceError::Unsupported(
+                "Bluetooth input is not available yet".into(),
+            ));
+        }
         if self.current.devices.is_empty() {
-            return Err(ServiceError::Unavailable("no USB controller".into()));
+            return Err(ServiceError::Unavailable("no controller".into()));
         }
         if !self
             .current
@@ -187,6 +212,7 @@ impl Playback {
             frames.push_back(frame);
         })
         .map_err(|_| ServiceError::Failed("invalid replay scenario".into()))?;
+        self.bluetooth.clear();
         self.pending = frames;
         self.advance()
     }
@@ -225,11 +251,14 @@ impl Playback {
             let _ = self
                 .ticks
                 .force_send((Instant::now() + STEP, self.current.revision));
+        } else {
+            // Request a fresh adapter probe when returning to live mode.
+            self.bluetooth.clear();
         }
         result
     }
 
-    fn notify(&mut self) {
+    pub(crate) fn notify(&mut self) {
         self.current.revision += 1;
         // A full notification queue evicts the oldest entry. Subscribers
         // detect the revision gap and re-read the authoritative snapshot.
@@ -242,7 +271,11 @@ impl Playback {
         } else if self.usb.is_some() {
             let _ = self.disconnect();
         }
+        if self.current.discovering {
+            let _ = self.stop_discovery();
+        }
         self.updates.close();
+        self.bluetooth.clear();
     }
 }
 

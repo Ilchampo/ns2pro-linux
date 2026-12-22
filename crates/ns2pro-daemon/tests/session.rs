@@ -123,6 +123,10 @@ async fn exercise(address: &str, private_bus: Process) {
         .expect_exit(false, "ns2pro-daemon: service already running\n")
         .await;
     let proxy = observer.commands();
+    assert_eq!(
+        proxy.get_bluetooth_issue().await.unwrap(),
+        Some(ns2pro_dbus::BluetoothIssue::Unavailable)
+    );
     assert!(matches!(
         proxy.start_discovery().await,
         Err(ServiceError::Unavailable(_))
