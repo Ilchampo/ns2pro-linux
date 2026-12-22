@@ -35,6 +35,44 @@ Run `ns2pro-daemon --diagnostics` in the same session to check the package,
 kernel, BlueZ and transport status. The installed source revision is in
 `/usr/share/doc/ns2pro-linux/BUILD-INFO`.
 
+## Upgrade or uninstall
+
+Close the window before upgrading. In the directory containing the newer
+verified package, run the following commands. APT replaces the files on
+disk. Restart the running user service to pick up the new binary.
+
+```sh
+sudo apt install ./*.deb
+systemctl --user daemon-reload
+systemctl --user try-restart ns2pro-daemon.service
+```
+
+Open **NS2Pro Linux** again. A service that was stopped starts on demand.
+If multiple users run the app, each should close their window and restart
+their service or sign out and back in.
+
+To uninstall, close the window and stop the daemon in each active session.
+Run the user commands without sudo. Use `sudo apt purge ns2pro-linux`
+instead of the remove command if you want to purge package configuration.
+
+```sh
+systemctl --user stop ns2pro-daemon.service
+sudo apt remove ns2pro-linux
+systemctl --user daemon-reload
+```
+
+The preview has no package configuration files. Both operations remove
+the binaries, launcher, icon, D-Bus activation file, user unit, controller
+rule and packaged documentation. Neither deletes user preferences in
+`$XDG_STATE_HOME/ns2pro-linux/bluetooth` (normally
+`~/.local/state/ns2pro-linux/bluetooth`). These contain private controller
+addresses. Use **Forget** before uninstalling if you want to clear a saved
+controller. BlueZ pairings are separate.
+
+Local development units, manually installed rules under `/etc/udev/rules.d/`
+and optional group grants also remain. Follow the [access guide](https://github.com/Ilchampo/ns2pro-linux/blob/main/udev/README.md)
+to undo manual grants. To reinstall, repeat the installation steps above.
+
 ## Runtime and access
 
 This package targets Debian 13 amd64 with a systemd user session. It uses
