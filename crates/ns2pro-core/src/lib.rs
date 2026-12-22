@@ -73,6 +73,13 @@ impl Controller {
         session
     }
 
+    /// Check cancellation before starting another operation on this session.
+    pub fn is_current(&self, session: &Session) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|a| Arc::ptr_eq(&a.session.0, &session.0))
+    }
+
     /// Accept complete reports only from the current attempt. The first valid
     /// report establishes readiness. Returns false for a stale event.
     pub fn apply(&mut self, session: &Session, event: Event) -> bool {

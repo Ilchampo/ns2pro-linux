@@ -25,7 +25,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates git build-essential rustc cargo rustfmt rust-clippy dbus-daemon \
-            pkg-config libgtk-4-dev librsvg2-common adwaita-icon-theme fonts-cantarell xvfb xauth
+            pkg-config libusb-1.0-0-dev libgtk-4-dev librsvg2-common adwaita-icon-theme fonts-cantarell xvfb xauth
           rustc --version
           cargo --version
           cargo fmt --version

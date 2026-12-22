@@ -68,8 +68,13 @@ The service validates every request, even if the UI enabled it earlier.
 | `StartSimulation(transport: u)` | Replay USB while idle | Replay Bluetooth while idle |
 | `StopSimulation()` | Stop replay and clear input | Same |
 
-Live discovery, connect, reconnect and forget require the corresponding
-backend to be ready. On backend loss the service ends its scan or session.
+A detected USB controller can be selected before it produces input.
+The daemon tries the first new attachment automatically. USB stays
+`Unavailable` while connecting, becomes `Ready` after valid input and
+output selection, and reports `PermissionDenied` on access errors.
+A present handle permits a manual retry after disconnect or failure.
+Bluetooth discovery, connect, reconnect and forget require a ready adapter.
+On backend loss the service ends its scan or session.
 Simulation requires no hardware or backend. It excludes live commands and
 discovery, keeps `Source::Replay` through simulated disconnects, and returns
 to neutral live state on stop or completion. The default daemon

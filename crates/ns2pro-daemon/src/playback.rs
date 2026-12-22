@@ -3,15 +3,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::gamepad::Gamepad;
+use crate::{gamepad::Gamepad, usb};
 use async_channel::Sender;
-use ns2pro_dbus::{ServiceError, Snapshot, Source, Transport};
+use ns2pro_core::{Controller, Event, Report, Session};
+use ns2pro_dbus::{Availability, Device, ServiceError, Snapshot, Source, Transport};
 
 const STEP: Duration = Duration::from_millis(250);
 
 pub struct Playback {
     pub current: Snapshot,
     gamepad: Gamepad,
+    controller: Controller,
+    usb: Option<(u64, Session)>,
     pending: VecDeque<Snapshot>,
     updates: Sender<Snapshot>,
     ticks: Sender<(Instant, u64)>,
@@ -26,6 +29,8 @@ impl Playback {
         Self {
             current: Snapshot::default(),
             gamepad: Gamepad::new(replay_uinput),
+            controller: Controller::default(),
+            usb: None,
             pending: VecDeque::new(),
             updates,
             ticks,
@@ -33,12 +38,139 @@ impl Playback {
     }
 
     pub fn require_idle(&self) -> Result<(), ServiceError> {
-        if self.updates.is_closed() {
+        if self.stopping() {
             Err(ServiceError::Unavailable("service stopping".into()))
         } else if self.current.source == Source::Replay {
             Err(ServiceError::Busy("simulation in progress".into()))
+        } else if self.usb.is_some() {
+            Err(ServiceError::Busy("USB session in progress".into()))
         } else {
             Ok(())
+        }
+    }
+
+    pub fn stopping(&self) -> bool {
+        self.updates.is_closed()
+    }
+
+    pub fn usb_devices(&mut self, devices: Vec<Device>, attached: Option<u64>) {
+        if self.current.devices == devices {
+            return;
+        }
+        self.current.devices = devices;
+        if let Some((id, session)) = self.usb.clone() {
+            if !self.current.devices.iter().any(|d| d.id == id) {
+                self.usb_failed(&session, usb::Error::Removed);
+                // A rapid unplug/replug can replace the HID instance within
+                // one scan. Publish the neutral state before the new attempt.
+                if let Some(id) = attached {
+                    let _ = self.connect(id);
+                }
+                return;
+            }
+        }
+        if self.current.devices.is_empty() {
+            self.current.usb = Availability::Unavailable;
+        }
+        if let Some(id) = attached {
+            if self.connect(id).is_ok() {
+                return;
+            }
+        }
+        self.notify();
+    }
+
+    pub fn connect(&mut self, id: u64) -> Result<(), ServiceError> {
+        self.require_idle()?;
+        if self.current.devices.is_empty() {
+            return Err(ServiceError::Unavailable("no USB controller".into()));
+        }
+        if !self
+            .current
+            .devices
+            .iter()
+            .any(|d| d.id == id && d.transport == Transport::Usb)
+        {
+            return Err(ServiceError::UnknownDevice("expired device handle".into()));
+        }
+        self.usb = Some((id, self.controller.begin(ns2pro_core::Transport::Usb)));
+        self.current.usb = Availability::Unavailable;
+        self.current.update_controller(&self.controller, Some(id));
+        self.notify();
+        Ok(())
+    }
+
+    pub fn usb_request(&self) -> Option<(u64, Session)> {
+        self.usb.clone()
+    }
+
+    pub fn usb_current(&self, session: &Session) -> bool {
+        self.controller.is_current(session)
+    }
+
+    pub fn usb_report(
+        &mut self,
+        session: &Session,
+        report: Report,
+        native: bool,
+    ) -> Result<(), usb::Error> {
+        let previous = self.controller.report();
+        if !self.controller.apply(session, Event::Report(report)) {
+            return Err(usb::Error::Cancelled);
+        }
+        let changed = self.current.usb != Availability::Ready || previous != report;
+        if changed {
+            self.current
+                .update_controller(&self.controller, self.usb.as_ref().map(|(id, _)| *id));
+        }
+        if let Err(error) = self.gamepad.update(&self.current, Some(native)) {
+            let fault = if error.kind() == std::io::ErrorKind::PermissionDenied {
+                usb::Error::OutputDenied
+            } else {
+                usb::Error::Output
+            };
+            self.usb_failed(session, fault);
+            return Err(fault);
+        }
+        if changed {
+            self.current.usb = Availability::Ready;
+            self.notify();
+        }
+        Ok(())
+    }
+
+    pub fn usb_failed(&mut self, session: &Session, error: usb::Error) {
+        let event = match error {
+            usb::Error::Timeout => Event::TimedOut,
+            usb::Error::Removed | usb::Error::Cancelled => Event::Disconnected,
+            _ => Event::InitializationFailed,
+        };
+        if !self.controller.apply(session, event) {
+            return;
+        }
+        let (id, _) = self.usb.take().unwrap();
+        if error == usb::Error::Removed {
+            self.current.devices.retain(|d| d.id != id);
+        } else if error != usb::Error::Cancelled {
+            eprintln!("ns2pro-daemon: {}", error.message());
+        }
+        self.current.usb = if matches!(error, usb::Error::Denied | usb::Error::OutputDenied) {
+            Availability::PermissionDenied
+        } else {
+            Availability::Unavailable
+        };
+        self.current.update_controller(&self.controller, None);
+        let _ = self.gamepad.update(&self.current, None);
+        self.notify();
+    }
+
+    pub fn disconnect(&mut self) -> Result<(), ServiceError> {
+        if let Some((_, session)) = self.usb_request() {
+            self.usb_failed(&session, usb::Error::Cancelled);
+            Ok(())
+        } else {
+            self.require_idle()?;
+            Err(ServiceError::InvalidState("no live controller".into()))
         }
     }
 
@@ -75,10 +207,9 @@ impl Playback {
     }
 
     fn advance(&mut self) -> Result<(), ServiceError> {
-        let revision = self.current.revision + 1;
+        let revision = self.current.revision;
         self.current = self.pending.pop_front().unwrap_or_default();
-        // No live backend has verified native input yet. Replay is gated
-        // separately by the daemon command line, never by a D-Bus client.
+        // The daemon command line gates replay output independently of USB.
         let result = self
             .gamepad
             .update(&self.current, None)
@@ -89,18 +220,27 @@ impl Playback {
             self.current = Snapshot::default();
         }
         self.current.revision = revision;
+        self.notify();
+        if self.current.source == Source::Replay {
+            let _ = self
+                .ticks
+                .force_send((Instant::now() + STEP, self.current.revision));
+        }
+        result
+    }
+
+    fn notify(&mut self) {
+        self.current.revision += 1;
         // A full notification queue evicts the oldest entry. Subscribers
         // detect the revision gap and re-read the authoritative snapshot.
         let _ = self.updates.force_send(self.current.clone());
-        if self.current.source == Source::Replay {
-            let _ = self.ticks.force_send((Instant::now() + STEP, revision));
-        }
-        result
     }
 
     pub fn shutdown(&mut self) {
         if self.current.source == Source::Replay {
             let _ = self.stop();
+        } else if self.usb.is_some() {
+            let _ = self.disconnect();
         }
         self.updates.close();
     }

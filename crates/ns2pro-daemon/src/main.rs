@@ -1,5 +1,6 @@
 mod gamepad;
 mod playback;
+mod usb;
 
 use std::{
     process::ExitCode,
@@ -40,13 +41,12 @@ impl Service {
         Err(ServiceError::InvalidState("no discovery running".into()))
     }
 
-    fn connect(&self, _id: u64) -> Result<(), ServiceError> {
-        self.unavailable()
+    fn connect(&self, id: u64) -> Result<(), ServiceError> {
+        self.0.lock().unwrap().connect(id)
     }
 
     fn disconnect(&self) -> Result<(), ServiceError> {
-        self.0.lock().unwrap().require_idle()?;
-        Err(ServiceError::InvalidState("no live controller".into()))
+        self.0.lock().unwrap().disconnect()
     }
 
     fn reconnect(&self, _id: u64) -> Result<(), ServiceError> {
@@ -71,15 +71,16 @@ impl Service {
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    let replay_uinput = match args.next() {
-        None => false,
-        Some(arg) if arg == "--replay-uinput" && args.next().is_none() => true,
+    let (usb, replay_uinput) = match args.next() {
+        None => (true, false),
+        Some(arg) if arg == "--replay-only" && args.next().is_none() => (false, false),
+        Some(arg) if arg == "--replay-uinput" && args.next().is_none() => (false, true),
         _ => {
-            eprintln!("Usage: ns2pro-daemon [--replay-uinput]");
+            eprintln!("Usage: ns2pro-daemon [--replay-only | --replay-uinput]");
             return ExitCode::FAILURE;
         }
     };
-    match async_io::block_on(run(replay_uinput)) {
+    match async_io::block_on(run(usb, replay_uinput)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             // Never log bus addresses, method arguments or controller data.
@@ -89,7 +90,7 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(replay_uinput: bool) -> Result<(), &'static str> {
+async fn run(usb: bool, replay_uinput: bool) -> Result<(), &'static str> {
     let mut signals =
         Signals::new([Signal::Term, Signal::Int]).map_err(|_| "cannot watch signals")?;
     let (updates, changes) = async_channel::bounded(32);
@@ -117,6 +118,19 @@ async fn run(replay_uinput: bool) -> Result<(), &'static str> {
         .receive_name_lost_with_args(&[(0, SERVICE)])
         .await
         .map_err(|_| "cannot watch service ownership")?;
+
+    // Start hardware access only after exclusive service ownership.
+    let worker = if usb {
+        let state = state.clone();
+        Some(
+            std::thread::Builder::new()
+                .name("usb".into())
+                .spawn(move || usb::watch(state))
+                .map_err(|_| "cannot start USB worker")?,
+        )
+    } else {
+        None
+    };
 
     // Keep all bus I/O outside the state lock. A pending signal write must
     // never prevent a timer from advancing the authoritative snapshot.
@@ -157,6 +171,9 @@ async fn run(replay_uinput: bool) -> Result<(), &'static str> {
     .await;
     // Bus loss or a failed signal write can bypass signal-driven shutdown.
     state.lock().unwrap().shutdown();
+    if let Some(worker) = worker {
+        worker.join().map_err(|_| "USB worker failed")?;
+    }
     result?;
     bus.close().await.map_err(|_| "cannot close session bus")
 }

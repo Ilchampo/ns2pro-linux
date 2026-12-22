@@ -42,6 +42,7 @@ impl Process {
     fn daemon(address: &str) -> Self {
         Self(
             Command::new(env!("CARGO_BIN_EXE_ns2pro-daemon"))
+                .arg("--replay-only")
                 .env("DBUS_SESSION_BUS_ADDRESS", address)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
