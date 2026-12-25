@@ -11,7 +11,9 @@ input testing.
 versioned `.deb` with `./packaging/build-deb` from a clean checkout.
 Open **NS2Pro Linux** from the desktop and choose a replay under **Demo**.
 No controller or build tools are required to run the packaged demo.
-Physical controller validation is pending.
+Physical controller validation is pending. Ubuntu and Linux Mint are unverified.
+See the [connection and troubleshooting guide](packaging/README.md#connect-and-check-input)
+and the [v1.0.0 release checklist](packaging/RELEASE.md).
 
 ## What works today
 

@@ -1,0 +1,57 @@
+#!/bin/bash
+# Exercise both metadata formats with throwaway, empty package fixtures.
+set -euo pipefail
+verify=$(realpath "$(dirname "$0")/verify-deb")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+mkdir -p root/DEBIAN root/usr/share/doc/ns2pro-linux
+revision=0123456789abcdef0123456789abcdef01234567
+info=root/usr/share/doc/ns2pro-linux/BUILD-INFO
+
+build() {
+    file="ns2pro-linux_${version}_amd64.deb"
+    dpkg-deb --root-owner-group --build root "$file" >/dev/null
+    sha256sum "$file" > "$file.sha256"
+}
+
+reject() {
+    if "$verify" "$@" >/dev/null 2>&1; then
+        echo "Unexpectedly accepted $*" >&2
+        exit 1
+    fi
+}
+
+for version in '0.0.0~preview1+123' 0.0.0; do
+    cat >root/DEBIAN/control <<CONTROL
+Package: ns2pro-linux
+Version: $version
+Architecture: amd64
+Maintainer: Test <test@example.invalid>
+X-Source-Revision: $revision
+Description: Metadata test
+CONTROL
+    printf 'Version: %s\nSource-Revision: %s\n' "$version" "$revision" > "$info"
+    if [[ $version == *~preview* ]]; then
+        sed -i '/^Description:/s/$/ (preview)/' root/DEBIAN/control
+        echo "Hardware validation pending" >> "$info"
+    fi
+    build
+    read -r digest _ < "$file.sha256"
+    "$verify" "$version" "$revision" "$digest"
+    reject "$version" "${revision:1}0"
+    reject "$version" "$revision" "$(printf '%064d' 0)"
+    if [[ $version == *~preview* ]]; then
+        candidate=ns2pro-linux_0.0.0_amd64.deb
+        cp "$file" "$candidate"
+        sha256sum "$candidate" > "$candidate.sha256"
+        reject 0.0.0 "$revision"
+    fi
+    echo "Unexpected marker" >> "$info"
+    build
+    reject "$version" "$revision"
+    sed -i '$d' "$info"
+    build
+    echo "changed" >> "$file"
+    reject "$version" "$revision"
+done

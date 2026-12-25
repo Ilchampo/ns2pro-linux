@@ -1,0 +1,33 @@
+#!/bin/bash
+# Run in an extracted artifact directory. Supply the expected version and
+# revision independently, plus the accepted digest for subsequent downloads.
+set -euo pipefail
+fail() { echo "$*" >&2; exit 1; }
+(( $# == 2 || $# == 3 )) || fail "Usage: verify-deb VERSION REVISION [ACCEPTED_SHA256]"
+version=$1
+revision=$2
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(~preview[0-9]+\+[0-9]+)?$ ]] || fail "Unexpected version"
+[[ $revision =~ ^[0-9a-f]{40}$ ]] || fail "Expected the full source revision"
+file="ns2pro-linux_${version}_amd64.deb"
+[[ -f $file && -f $file.sha256 ]] || fail "Missing $file or its checksum"
+digest=$(sha256sum "$file")
+[[ $(cat "$file.sha256") == "$digest" ]] || fail "Checksum or filename mismatch"
+if (( $# == 3 )); then
+    [[ $3 == "${digest%% *}" ]] || fail "Different from the accepted package"
+fi
+for field in Package:ns2pro-linux Architecture:amd64 "Version:$version" "X-Source-Revision:$revision"; do
+    [[ $(dpkg-deb -f "$file" "${field%%:*}") == "${field#*:}" ]] || fail "Unexpected ${field%%:*}"
+done
+
+description=$(dpkg-deb -f "$file" Description)
+info=$(dpkg-deb --fsys-tarfile "$file" | tar -xOf - ./usr/share/doc/ns2pro-linux/BUILD-INFO)
+expected=$(printf 'Version: %s\nSource-Revision: %s' "$version" "$revision")
+if [[ $version == *~preview* ]]; then
+    [[ $description == *"(preview)"* ]] || fail "Missing preview description"
+    expected+=$'\nHardware validation pending'
+else
+    [[ $description != *preview* && $description != *pending* ]] || fail "Preview description in release"
+fi
+[[ $info == "$expected" ]] || fail "Inconsistent BUILD-INFO"
+echo "Verified $revision"
+echo "$digest"

@@ -35,6 +35,48 @@ Run `ns2pro-daemon --diagnostics` in the same session to check the package,
 kernel, BlueZ and transport status. The installed source revision is in
 `/usr/share/doc/ns2pro-linux/BUILD-INFO`.
 
+## Connect and check input
+
+Use the official Switch 2 Pro Controller. Stop any replay first. This
+preview targets one active pad per desktop session on Debian 13 amd64.
+Ubuntu, Linux Mint and other architectures have not been validated.
+
+- **USB** — connect a USB-C data cable. Wait for **Connected** and
+  **USB**. A charge-only cable supplies no USB input. If the pad is
+  detected but idle, try **Connect**.
+- **Bluetooth** — unplug USB. Enable a Bluetooth LE adapter and hold sync
+  until the lights flash. Choose **Scan Bluetooth**, select the controller
+  within 30 seconds and press **Select**, then **Connect**. Wake a saved
+  controller and use **Reconnect**. **Disconnect** cancels automatic
+  retries. **Forget** clears the app's saved entry. BlueZ bonds are separate.
+- **Check input** — open **Input tester**, tap A, move both sticks and
+  release them. Verify that controls return to neutral. Test a game with
+  Steam closed first. For duplicate actions, check other input software
+  and compare with Steam running. Record the Steam Input setting.
+- **Power** — the app reports the controller's native level when available.
+  **External power** and **On battery** describe the power source. Charging
+  is separate. A powered controller can show **Not charging**. Missing
+  fields are unknown. Disconnect clears readings. The level scale and
+  precision await hardware validation. Never convert the fraction to a
+  percentage without evidence.
+
+## Troubleshooting
+
+Run `ns2pro-daemon --diagnostics` as your desktop user. Check for
+`source=Live`, a connected active transport and any USB or Bluetooth issue.
+A replay only drives the UI. If the service is unavailable, check
+`systemctl --user status ns2pro-daemon.service` and restart it with
+`systemctl --user restart ns2pro-daemon.service`. A restart interrupts input.
+
+For USB, retry with a known data cable and reconnect after rule changes.
+For Bluetooth, check adapter power and `systemctl status bluetooth.service`.
+Wake the pad, reconnect or scan again. For permission or output failures,
+see [runtime and access](#runtime-and-access). If the tester works but the
+game does not, check gamepad detection in an independent client and try
+reopening the game. Report the package version, kernel, BlueZ, active
+transport, client and first failed step. Exclude addresses, serials,
+pairing information and raw logs.
+
 ## Upgrade or uninstall
 
 Close the window before upgrading. In the directory containing the newer

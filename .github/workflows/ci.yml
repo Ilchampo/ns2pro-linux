@@ -78,7 +78,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build the locked release from the checked-out commit
+      - name: Build the locked package from the checked-out commit
+        id: package
         run: |
           docker run --rm -v "$PWD:/src" -w /src debian:13-slim bash -ec '
             export DEBIAN_FRONTEND=noninteractive
@@ -87,12 +88,21 @@ jobs:
               cargo rustc pkg-config libdbus-1-dev libgtk-4-dev libusb-1.0-0-dev \
               desktop-file-utils udev
             useradd -m -u "$(stat -c %u /src)" builder
+            runuser -u builder -- ./packaging/test-verify-deb
             runuser -u builder -- ./packaging/build-deb
           '
 
+          if test -d target/preview; then
+            echo "channel=preview" >> "$GITHUB_OUTPUT"
+          elif test -d target/stable; then
+            echo "channel=stable" >> "$GITHUB_OUTPUT"
+          else
+            exit 1
+          fi
+
       - name: Test install, demos, removal, reinstall and purge on a fresh runtime
         run: |
-          docker run --rm -v "$PWD/target/preview:/preview:ro" -w /preview \
+          docker run --rm -v "$PWD/target/${{ steps.package.outputs.channel }}:/artifacts:ro" -w /artifacts \
             -v "$PWD/packaging/test-desktop.py:/test-desktop.py:ro" \
             -v "$PWD/packaging/check-package:/check-package:ro" \
             -e GITHUB_SHA debian:13-slim bash -ec '
@@ -100,7 +110,10 @@ jobs:
               test "$(dpkg-deb -f ./*.deb X-Source-Revision)" = "$GITHUB_SHA"
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
+              # Debian slim normally skips /usr/share/doc, including BUILD-INFO.
+              echo "path-include /usr/share/doc/ns2pro-linux/*" > /etc/dpkg/dpkg.cfg.d/zz-ns2pro
               apt-get install -y --no-install-recommends ./*.deb
+              grep -Fx "Source-Revision: $GITHUB_SHA" /usr/share/doc/ns2pro-linux/BUILD-INFO
               apt-get install -y --no-install-recommends xvfb xauth python3-pyatspi \
                 libglib2.0-bin at-spi2-core fonts-cantarell
               useradd -m tester
@@ -120,8 +133,8 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: debian-13-amd64-preview
+          name: debian-13-amd64-${{ steps.package.outputs.channel }}
           path: |
-            target/preview/*.deb
-            target/preview/*.deb.sha256
+            target/${{ steps.package.outputs.channel }}/*.deb
+            target/${{ steps.package.outputs.channel }}/*.deb.sha256
           if-no-files-found: error
