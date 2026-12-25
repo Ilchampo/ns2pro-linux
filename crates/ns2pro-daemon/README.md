@@ -37,9 +37,11 @@ layout, commands and behavior with games still need hardware verification.
   See the upstream [USB driver](https://github.com/torvalds/linux/blob/v7.4/drivers/hid/hid-nintendo-switch2-usb.c),
   [command format](https://github.com/torvalds/linux/blob/v7.4/drivers/hid/hid-nintendo.h)
   and [initialization steps](https://github.com/torvalds/linux/blob/v7.4/drivers/hid/hid-nintendo.c).
-- The first valid [decoded report](../ns2pro-protocol) and successful output
-  selection establish readiness. The daemon rechecks native input while
-  streaming. Unplug, cancellation or a second without valid input clears
+- After the first valid [decoded report](../ns2pro-protocol), the daemon
+  checks for a native gamepad again before selecting output, even if the
+  controller was already streaming. Successful output selection establishes
+  readiness. The daemon repeats the check every 250 ms as reports arrive.
+  Unplug, cancellation or a second without valid input clears
   controls and battery and ends USB input. During a handoff the fallback
   stays open in a neutral state.
   **Disconnect** ends daemon processing. A native kernel gamepad can remain

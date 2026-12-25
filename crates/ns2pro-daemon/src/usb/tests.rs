@@ -83,6 +83,7 @@ type Log = Rc<RefCell<Trace>>;
 struct Script {
     log: Log,
     native: Result<bool>,
+    native_after_read: Option<Result<bool>>,
     reads: VecDeque<Result<Vec<u8>>>,
     claim_error: Option<Error>,
     reply_error: Option<Error>,
@@ -93,6 +94,7 @@ impl Script {
         Self {
             log: log.clone(),
             native: Ok(false),
+            native_after_read: None,
             reads: [Err(Error::Timeout)].into(),
             claim_error: None,
             reply_error: None,
@@ -131,6 +133,9 @@ impl Input for Script {
     fn read(&mut self, timeout: Duration, buf: &mut [u8]) -> Result<usize> {
         assert!(timeout <= TIMEOUT);
         let data = self.reads.pop_front().expect("unexpected read")?;
+        if let Some(native) = self.native_after_read.take() {
+            self.native = native;
+        }
         buf[..data.len()].copy_from_slice(&data);
         Ok(data.len())
     }
@@ -167,6 +172,47 @@ fn held() -> ns2pro_fixtures::Case {
                     .is_ok_and(|r| r.buttons.contains(ns2pro_core::Button::A))
         })
         .unwrap()
+}
+
+#[test]
+fn first_report_uses_native_input_status_after_the_read() {
+    for needs_configuration in [false, true] {
+        for (initial, after_read) in [
+            (false, Ok(true)),
+            (true, Ok(false)),
+            (false, Err(Error::NativeDenied)),
+        ] {
+            let log = Log::default();
+            let mut script = Script::new(&log);
+            script.native = Ok(initial);
+            script.native_after_read = Some(after_read);
+            if !needs_configuration {
+                script.reads.clear(); // Already streaming, no initial timeout.
+            }
+            script.reads.extend([Ok(held().usb), Err(Error::Removed)]);
+
+            let mut published = Vec::new();
+            let result = stream(
+                script,
+                || true,
+                |_, native| {
+                    published.push(native);
+                    Ok(())
+                },
+            );
+            assert_eq!(log.borrow().claims, usize::from(needs_configuration));
+            match after_read {
+                Ok(native) => {
+                    assert_eq!(published, [native]);
+                    assert_eq!(result, Err(Error::Removed));
+                }
+                Err(error) => {
+                    assert!(published.is_empty());
+                    assert_eq!(result, Err(error));
+                }
+            }
+        }
+    }
 }
 
 #[test]
