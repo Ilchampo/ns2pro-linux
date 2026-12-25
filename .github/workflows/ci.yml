@@ -44,6 +44,13 @@ jobs:
       - name: Test all targets
         run: cargo test --workspace --all-targets --all-features --locked
 
+      - name: Exercise logind replacement on a private bus
+        run: |
+          dbus-run-session -- sh -ec '
+            export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+            cargo test --locked -p ns2pro-daemon --bin ns2pro-daemon -- --ignored
+          '
+
       - name: Exercise the GTK window on a private bus and virtual display
         env:
           GSK_RENDERER: cairo
