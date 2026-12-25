@@ -21,6 +21,9 @@ impl ItemType {
     }
 }
 
+// Indexed by the two size bits in a short-item prefix. Code 3 means four bytes.
+pub(crate) const SHORT_ITEM_WIDTHS: [usize; 4] = [0, 1, 2, 4];
+
 /// A short item whose payload borrows from the original descriptor
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShortItem<'a> {
@@ -155,7 +158,7 @@ pub struct LocalItem<'a> {
     pub data: &'a [u8],
 }
 
-/// A short item with a tag decoded in the context of its item type
+/// A typed short item or an uninterpreted long item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Item<'a> {
     Main(MainItem<'a>),

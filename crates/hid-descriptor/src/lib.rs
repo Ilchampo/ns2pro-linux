@@ -3,6 +3,17 @@
 //! Parsing happens in two layers: [`ItemIter`] splits bytes into raw HID items,
 //! then [`DescriptorBuilder`] applies the stateful HID rules to typed items.
 //!
+//! # Handling invalid short items
+//!
+//! [`ItemIter`] produces short items with 0, 1, 2 or 4 payload bytes.
+//! [`DescriptorBuilder::apply`] also checks items constructed directly and
+//! rejects other short-item widths without changing the builder's state.
+//! Long items use their own length and are ignored by the builder.
+//!
+//! Callers matching [`SemanticError`] exhaustively must add an arm for
+//! [`SemanticError::InvalidShortItemWidth`]. Its `width` field reports the
+//! supplied payload length in bytes.
+//!
 //! # Migrating maximum values
 //!
 //! [`GlobalState::logical_maximum`] and [`GlobalState::physical_maximum`] changed
