@@ -122,9 +122,16 @@ The state file is `$XDG_STATE_HOME/ns2pro-linux/bluetooth`, defaulting to
 `~/.local/state/ns2pro-linux/bluetooth`. It contains private Bluetooth
 addresses and a manual or automatic flag. The daemon writes it with mode
 `0600` and never sends addresses over the controller interface. Keep it out
-of logs and bug reports. Missing state storage or invalid preferences allow
-in-memory use only. Check daemon logs and directory permissions if preferences
-do not survive a restart. Replay-only processes skip this file.
+of logs and bug reports. If the daemon cannot locate or load preferences at
+startup, it uses memory only. Replay-only processes skip this file.
+
+If a write fails, the last valid file stays intact. The daemon keeps the
+selection in memory and retries once the next Bluetooth session delivers
+valid input and gamepad output. **Disconnect** still stops recovery in memory
+and reports a save error if the change cannot be persisted. **Forget** reports
+an error and keeps the entry until removal succeeds. After fixing storage,
+reconnect and disconnect again to save manual mode, or retry **Forget**.
+Until a write succeeds, a restart restores the previous file.
 
 ### Test logind replacement
 
