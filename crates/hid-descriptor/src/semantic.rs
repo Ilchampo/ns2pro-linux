@@ -7,9 +7,11 @@ use crate::{GlobalItem, GlobalTag, Item, LocalItem, LocalTag, Usage};
 pub struct GlobalState {
     pub usage_page: Option<u32>,
     pub logical_minimum: Option<i32>,
-    pub logical_maximum: Option<i32>,
+    /// Decoded as signed only when the logical minimum is negative.
+    pub logical_maximum: Option<i64>,
     pub physical_minimum: Option<i32>,
-    pub physical_maximum: Option<i32>,
+    /// Decoded as signed only when the physical minimum is negative.
+    pub physical_maximum: Option<i64>,
     pub unit_exponent: Option<i32>,
     pub unit: Option<u32>,
     pub report_size: Option<u32>,
@@ -84,24 +86,15 @@ impl DescriptorBuilder {
                 self.global.logical_minimum = Some(signed_value(item.data))
             }
             GlobalTag::LogicalMaximum => {
-                // HID maxima are signed only when their corresponding minimum is negative
                 self.global.logical_maximum =
-                    Some(if self.global.logical_minimum.unwrap_or(0) < 0 {
-                        signed_value(item.data)
-                    } else {
-                        unsigned_value(item.data) as i32
-                    });
+                    Some(maximum_value(item.data, self.global.logical_minimum));
             }
             GlobalTag::PhysicalMinimum => {
                 self.global.physical_minimum = Some(signed_value(item.data))
             }
             GlobalTag::PhysicalMaximum => {
                 self.global.physical_maximum =
-                    Some(if self.global.physical_minimum.unwrap_or(0) < 0 {
-                        signed_value(item.data)
-                    } else {
-                        unsigned_value(item.data) as i32
-                    });
+                    Some(maximum_value(item.data, self.global.physical_minimum));
             }
             GlobalTag::UnitExponent => self.global.unit_exponent = Some(signed_value(item.data)),
             GlobalTag::Unit => self.global.unit = Some(unsigned_value(item.data)),
@@ -143,6 +136,14 @@ impl DescriptorBuilder {
     }
 }
 
+fn maximum_value(data: &[u8], minimum: Option<i32>) -> i64 {
+    if minimum.is_some_and(|min| min < 0) {
+        i64::from(signed_value(data))
+    } else {
+        i64::from(unsigned_value(data))
+    }
+}
+
 /// HID scalar payloads are little-endian and at most four bytes wide
 fn unsigned_value(data: &[u8]) -> u32 {
     let mut bytes = [0; 4];
@@ -181,6 +182,70 @@ mod tests {
         apply_descriptor(&mut builder, &[0x16, 0x00, 0xFF]);
 
         assert_eq!(builder.global().logical_minimum, Some(-256));
+    }
+
+    fn apply_32_bit_maxima(builder: &mut DescriptorBuilder, value: u32) {
+        let [a, b, c, d] = value.to_le_bytes();
+        apply_descriptor(builder, &[0x27, a, b, c, d, 0x47, a, b, c, d]);
+    }
+
+    #[track_caller]
+    fn assert_maxima(builder: &DescriptorBuilder, logical: i64, physical: i64) {
+        let state = builder.global();
+        assert_eq!(
+            (state.logical_maximum, state.physical_maximum),
+            (Some(logical), Some(physical))
+        );
+    }
+
+    #[test]
+    fn maxima_preserve_all_32_bits_with_absent_or_nonnegative_minima() {
+        // Both minima are absent, zero or positive.
+        for minima in [&[][..], &[0x15, 0, 0x35, 0], &[0x15, 1, 0x35, 1]] {
+            let mut builder = DescriptorBuilder::new();
+            apply_descriptor(&mut builder, minima);
+
+            for value in [0x7fff_ffff, 0x8000_0000, u32::MAX] {
+                apply_32_bit_maxima(&mut builder, value);
+                let expected = i64::from(value);
+                assert_maxima(&builder, expected, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn negative_minima_sign_extend_maxima_at_the_encoded_width() {
+        let mut builder = DescriptorBuilder::new();
+        // Both minima are i32::MIN.
+        apply_descriptor(&mut builder, &[0x17, 0, 0, 0, 0x80, 0x37, 0, 0, 0, 0x80]);
+
+        apply_descriptor(&mut builder, &[0x24, 0x44]);
+        assert_maxima(&builder, 0, 0);
+        apply_descriptor(&mut builder, &[0x25, 0x80, 0x45, 0x80]);
+        assert_maxima(&builder, -128, -128);
+        apply_descriptor(&mut builder, &[0x26, 0, 0x80, 0x46, 0, 0x80]);
+        assert_maxima(&builder, -32_768, -32_768);
+        apply_32_bit_maxima(&mut builder, 0x8000_0000);
+        assert_maxima(&builder, i64::from(i32::MIN), i64::from(i32::MIN));
+        apply_32_bit_maxima(&mut builder, 0x7fff_ffff);
+        assert_maxima(&builder, i64::from(i32::MAX), i64::from(i32::MAX));
+    }
+
+    #[test]
+    fn push_and_pop_preserve_independent_logical_and_physical_ranges() {
+        let mut builder = DescriptorBuilder::new();
+        apply_descriptor(&mut builder, &[0x15, 0, 0x35, 0xFF]);
+        apply_32_bit_maxima(&mut builder, u32::MAX);
+        assert_maxima(&builder, i64::from(u32::MAX), -1);
+        let original = builder.global().clone();
+
+        // Push, then reverse which minimum is negative.
+        apply_descriptor(&mut builder, &[0xA4, 0x15, 0xFF, 0x35, 0]);
+        apply_32_bit_maxima(&mut builder, u32::MAX);
+        assert_maxima(&builder, -1, i64::from(u32::MAX));
+
+        apply_descriptor(&mut builder, &[0xB4]);
+        assert_eq!(builder.global(), &original);
     }
 
     #[test]
