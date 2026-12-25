@@ -39,6 +39,7 @@ async fn charger_and_failed_usb_setup_do_not_interrupt_wireless_input() {
     assert!(s.usb_request().is_none());
     for (id, error) in [
         Error::Denied,
+        Error::NativeDenied,
         Error::Timeout,
         Error::Protocol,
         Error::Removed,

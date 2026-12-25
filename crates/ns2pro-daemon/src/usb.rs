@@ -141,17 +141,17 @@ fn stream(
     current: impl Fn() -> bool,
     mut publish: impl FnMut(Report, bool) -> Result<()>,
 ) -> Result<()> {
-    // Probe for a native gamepad and fresh HID input before sending any commands.
-    let mut native = input.native()?;
+    // Fail early on access errors before sending any configuration commands.
+    input.native()?;
     let mut report = match next_report(&mut input, PROBE, &current) {
         Err(Error::Timeout) if current() => {
             configure(input.claim()?, &current)?;
-            let report = next_report(&mut input, TIMEOUT, &current)?;
-            native = input.native()?;
-            report
+            next_report(&mut input, TIMEOUT, &current)?
         }
         other => other?,
     };
+    // A native gamepad can appear while the first HID read is pending.
+    let mut native = input.native()?;
     let mut checked = Instant::now();
     loop {
         if !current() {
