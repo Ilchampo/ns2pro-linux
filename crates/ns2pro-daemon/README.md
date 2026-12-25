@@ -99,8 +99,10 @@ reconnection. A live daemon restart, unexpected link loss or two seconds of
 silence starts recovery. On systems with logind, the daemon also watches
 [PrepareForSleep](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html)
 on the system bus. It clears held controls, battery data and the virtual pad
-on suspend, then waits for resume before retrying. Without logind, recovery
-relies on BlueZ link events and the report timeout.
+on suspend, then waits for resume before retrying. On startup and whenever
+logind changes owners, the daemon reads `PreparingForSleep` from the current
+owner. If logind disappears, the daemon drops the old sleep state and relies
+on BlueZ link events and the report timeout until logind returns.
 
 - During **Reconnecting**, wake the controller and check the adapter.
   The daemon probes for a powered adapter before each of up to three
@@ -123,6 +125,18 @@ addresses and a manual or automatic flag. The daemon writes it with mode
 of logs and bug reports. Missing state storage or invalid preferences allow
 in-memory use only. Check daemon logs and directory permissions if preferences
 do not survive a restart. Replay-only processes skip this file.
+
+### Test logind replacement
+
+To exercise logind replacement without suspending the machine, run the daemon
+test with both bus addresses pointing at the same private bus.
+
+```sh
+dbus-run-session -- sh -ec '
+  export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+  cargo test --locked -p ns2pro-daemon --bin ns2pro-daemon -- --ignored
+'
+```
 
 ### Connection and hardware checks
 

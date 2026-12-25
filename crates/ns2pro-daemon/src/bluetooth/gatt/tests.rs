@@ -280,6 +280,7 @@ async fn disconnect_cancels_a_pending_connect_without_waiting_for_its_timeout() 
 }
 
 mod handoff;
+mod logind;
 mod recovery;
 
 #[tokio::test(start_paused = true)]
