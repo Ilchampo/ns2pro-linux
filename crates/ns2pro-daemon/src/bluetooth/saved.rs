@@ -25,6 +25,8 @@ pub(super) struct Saved {
     pub records: Vec<Candidate>,
     pub automatic: Option<u64>,
     directory: Option<PathBuf>,
+    // Retry the current preferences, never a snapshot of an older choice.
+    needs_save: bool,
 }
 
 const FILE: &str = "bluetooth";
@@ -63,7 +65,13 @@ impl Saved {
         Ok(saved)
     }
 
-    fn store(&self) -> io::Result<()> {
+    fn store(&mut self) -> io::Result<()> {
+        let result = self.write_atomic();
+        self.needs_save = result.is_err();
+        result
+    }
+
+    fn write_atomic(&self) -> io::Result<()> {
         let Some(dir) = &self.directory else {
             return Ok(());
         };
@@ -96,7 +104,7 @@ impl Saved {
     }
 
     pub fn remember(&mut self, candidate: Candidate) {
-        if self.automatic == Some(candidate.id) {
+        if self.automatic == Some(candidate.id) && !self.needs_save {
             return;
         }
         self.automatic = Some(candidate.id);
@@ -109,7 +117,7 @@ impl Saved {
     }
 
     pub fn disarm(&mut self) -> io::Result<()> {
-        if self.automatic.take().is_some() {
+        if self.automatic.take().is_some() || self.needs_save {
             self.store()?;
         }
         Ok(())
