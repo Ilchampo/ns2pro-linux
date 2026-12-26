@@ -1,0 +1,36 @@
+#!/bin/bash
+# Independent SDL window for the manual wired test. Do not save SDL's raw log.
+set -euo pipefail
+
+if (( EUID == 0 )); then
+    echo "Run as the desktop user." >&2
+    exit 1
+fi
+if (( $# )); then
+    echo "Usage: wired-sdl" >&2
+    exit 1
+fi
+if pgrep -x -u "$UID" steam >/dev/null; then
+    echo "Exit Steam before the wired test." >&2
+    exit 1
+fi
+
+dir=/usr/libexec/installed-tests/SDL2
+if [[ ! -x $dir/testgamecontroller ]]; then
+    echo "Install Debian's libsdl2-tests package." >&2
+    exit 1
+fi
+cd "$dir"
+echo "Use the physical controller only. Escape closes the SDL window."
+# SDL logs paths, mappings and individual events to stderr. Only display
+# recognized summary lines and drop even the local device index on hotplug.
+if ! ./testgamecontroller 2>&1 | sed -unE '
+    s/^INFO: There are ([0-9]+) game controller\(s\) attached \(([0-9]+) joystick\(s\)\)$/SDL at launch: controllers=\1 joysticks=\2/p
+    s/^INFO: Game controller device -?[0-9]+ (added|removed)\.$/SDL controller \1/p
+    s/^INFO: Firmware version: (0x[0-9a-fA-F]+) \([0-9]+\)$/SDL firmware=\1/p
+    /^INFO: Virtual Controller: /c\
+WARNING: SDL virtual controller detected. Discard this run.
+'; then
+    echo "SDL failed. Check the desktop display and libsdl2-tests installation." >&2
+    exit 1
+fi
