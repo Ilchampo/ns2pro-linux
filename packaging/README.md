@@ -28,8 +28,9 @@ or run `systemctl --user daemon-reload` as the desktop user.
 Open **NS2Pro Linux** in the applications menu. The window asks the session
 bus to start `ns2pro-daemon.service` on demand. No login autostart is needed.
 Without a controller, select **USB replay** or **Bluetooth replay** under
-**Demo**. Look for **SIMULATED** and open **Input tester** to see the
-buttons and sticks. The demo creates no virtual device. **Stop replay**
+**Demo**. The app opens **Input tester** automatically. Look for
+**SIMULATED** above the battery reading and watch the buttons and sticks
+respond. The demo creates no virtual device. **Stop replay**
 returns to live mode. Closing the window leaves the daemon running.
 
 Run `ns2pro-daemon --diagnostics` in the same session to check the package,

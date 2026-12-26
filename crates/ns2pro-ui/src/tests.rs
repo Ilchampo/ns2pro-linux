@@ -74,6 +74,7 @@ fn missing_invalid_empty_and_stale_battery_readings_are_distinct() {
     };
 
     state.input.external_power = Some(true);
+    assert_eq!(model::battery(&state).1, None);
     assert_eq!(
         model::battery(&state).0,
         "Battery unknown  ·  External power  ·  Charging unknown"
@@ -85,13 +86,13 @@ fn missing_invalid_empty_and_stale_battery_readings_are_distinct() {
             model::battery(&state),
             (
                 "Battery invalid  ·  External power  ·  Charging unknown".into(),
-                0.0
+                None
             )
         );
     }
 
     state.input.level = Some((0, 9));
-    assert_eq!(model::battery(&state).1, 0.0);
+    assert_eq!(model::battery(&state).1, Some(0.0));
     state.input.charging = Some(true);
     assert_eq!(
         model::battery(&state).0,
@@ -104,19 +105,19 @@ fn missing_invalid_empty_and_stale_battery_readings_are_distinct() {
         model::battery(&state),
         (
             "Battery 6/9  ·  External power  ·  Not charging".to_string(),
-            6.0 / 9.0
+            Some(6.0 / 9.0)
         )
     );
 
     state.input.level = Some((9, 9));
-    assert_eq!(model::battery(&state).1, 1.0);
+    assert_eq!(model::battery(&state).1, Some(1.0));
 
     state.active.as_mut().unwrap().connected = false;
-    assert_eq!(model::battery(&state), ("Battery unavailable".into(), 0.0));
+    assert_eq!(model::battery(&state), ("Battery unavailable".into(), None));
     state.active = None;
     assert_eq!(
         model::battery(&state),
-        ("Battery unavailable".to_string(), 0.0)
+        ("Battery unavailable".to_string(), None)
     );
 }
 
@@ -382,6 +383,8 @@ async fn exercise() {
 
     assert!(view.replay.play_usb.mnemonic_activate(false));
     until(|| view.replay.stop.is_visible() && !manager.pending.get()).await;
+    assert_eq!(view.pages.visible_child_name().as_deref(), Some("tester"));
+    assert!(!actions.scan.is_visible());
     assert_eq!(view.source.text(), "SIMULATED  ·  USB");
     assert_eq!(
         view.power.battery.text(),
@@ -389,6 +392,8 @@ async fn exercise() {
     );
     assert_eq!(view.tester.held.text(), "A");
 
+    // Switching back to Connections during playback must stick across input updates.
+    view.pages.set_visible_child_name("connections");
     let current = manager.state.borrow().clone();
     assert!(view.replay.stop.grab_focus());
 
@@ -410,6 +415,10 @@ async fn exercise() {
             format!("Battery 9/9  ·  {source}  ·  Not charging")
         );
         assert!(view.replay.stop.is_focus());
+        assert_eq!(
+            view.pages.visible_child_name().as_deref(),
+            Some("connections")
+        );
         assert_eq!(view.tester.held.text(), "A");
         assert_eq!(view.tester.last.text(), "Last press   A");
     }
@@ -425,6 +434,10 @@ async fn exercise() {
     manager.watch(&window, DIAGNOSTIC_TIMEOUT);
     until(|| manager.proxy.borrow().is_some()).await;
     assert_eq!(*manager.state.borrow(), current);
+    assert_eq!(
+        view.pages.visible_child_name().as_deref(),
+        Some("connections")
+    );
     assert_eq!(view.tester.held.text(), "A");
 
     service.close().await.unwrap();
