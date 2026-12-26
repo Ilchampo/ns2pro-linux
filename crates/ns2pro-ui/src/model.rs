@@ -73,14 +73,36 @@ pub struct Controls {
     pub replaying: bool,
 }
 
-pub fn input_only(previous: &Snapshot, next: &Snapshot) -> bool {
-    previous.input != next.input
-        && previous.source == next.source
-        && previous.active == next.active
-        && previous.usb == next.usb
-        && previous.bluetooth == next.bluetooth
-        && previous.devices == next.devices
-        && previous.discovering == next.discovering
+#[derive(Debug, PartialEq, Eq)]
+pub struct InputChanges {
+    pub tester: bool,
+    pub power: bool,
+}
+
+/// Only reports within the same device state can keep pending diagnostics.
+/// A revision alone can signal a failed background probe.
+pub fn input_changes(previous: &Snapshot, next: &Snapshot) -> Option<InputChanges> {
+    if previous.source != next.source
+        || previous.active != next.active
+        || previous.usb != next.usb
+        || previous.bluetooth != next.bluetooth
+        || previous.devices != next.devices
+        || previous.discovering != next.discovering
+    {
+        return None;
+    }
+
+    let old = &previous.input;
+    let new = &next.input;
+    let tester = old.pressed != new.pressed
+        || old.dpad != new.dpad
+        || old.left != new.left
+        || old.right != new.right;
+    let power = old.level != new.level
+        || old.voltage_mv != new.voltage_mv
+        || old.external_power != new.external_power
+        || old.charging != new.charging;
+    (tester || power).then_some(InputChanges { tester, power })
 }
 
 pub fn controls(state: &Snapshot, selected: Option<&Device>) -> Controls {
@@ -121,19 +143,39 @@ pub fn controls(state: &Snapshot, selected: Option<&Device>) -> Controls {
     controls
 }
 
-pub fn status(state: &Snapshot) -> &'static str {
-    match &state.active {
-        None => "Disconnected",
-        Some(active) if active.connected => "Connected",
-        Some(active)
-            if state
-                .devices
-                .iter()
-                .any(|d| Some(d.id) == active.device_id && d.saved) =>
-        {
-            "Reconnecting…"
-        }
-        Some(_) => "Connecting…",
+pub struct Connection {
+    pub status: &'static str,
+    pub bluetooth_hint: Option<&'static str>,
+}
+
+pub fn connection(state: &Snapshot) -> Connection {
+    let Some(active) = &state.active else {
+        return Connection {
+            status: "Disconnected",
+            bluetooth_hint: None,
+        };
+    };
+    let (status, hint) = if active.connected {
+        ("Connected", "Receiving controller input over Bluetooth.")
+    } else if state
+        .devices
+        .iter()
+        .any(|d| Some(d.id) == active.device_id && d.saved)
+    {
+        (
+            "Reconnecting…",
+            "Wake the controller and check Bluetooth. Choose Disconnect to cancel.",
+        )
+    } else {
+        (
+            "Connecting…",
+            "Connecting and waiting for controller input…",
+        )
+    };
+    Connection {
+        status,
+        bluetooth_hint: (active.transport == Transport::Bluetooth && state.source == Source::Live)
+            .then_some(hint),
     }
 }
 
