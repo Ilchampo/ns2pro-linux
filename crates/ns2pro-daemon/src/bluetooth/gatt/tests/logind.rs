@@ -20,6 +20,7 @@ async fn replace_manager(sleeping: Option<bool>) -> Connection {
     if let Some(value) = sleeping {
         builder = builder.serve_at(PATH, LoginManager(value)).unwrap();
     }
+
     builder
         .name("org.freedesktop.login1")
         .unwrap()
@@ -67,6 +68,7 @@ async fn logind_restart_recovers_without_a_resume_signal() {
         service.bluetooth_report(&attempt, report, true).unwrap();
         assert_eq!(service.current.input.pressed, [Button::A]);
     }
+
     let first = replace_manager(Some(true)).await;
     let exercise = async {
         // A newly observed owner may already be preparing for sleep.
@@ -81,6 +83,7 @@ async fn logind_restart_recovers_without_a_resume_signal() {
         let awake = replace_manager(Some(false)).await;
         wait_for_sleep_state(&state, false).await;
         first.close().await.unwrap();
+
         let sleeping = replace_manager(Some(true)).await;
         wait_for_sleep_state(&state, true).await;
         awake.close().await.unwrap();
@@ -96,6 +99,7 @@ async fn logind_restart_recovers_without_a_resume_signal() {
         wait_for_sleep_state(&state, true).await;
         sleeping.close().await.unwrap();
         wait_for_sleep_state(&state, false).await;
+
         // An owner without a working property endpoint must still deliver
         // signals. Repeat until the watcher has subscribed to this owner.
         let silent = replace_manager(None).await;
@@ -107,6 +111,7 @@ async fn logind_restart_recovers_without_a_resume_signal() {
         })
         .await
         .unwrap();
+
         let _replacement = replace_manager(None).await;
         wait_for_sleep_state(&state, false).await;
 
@@ -115,6 +120,7 @@ async fn logind_restart_recovers_without_a_resume_signal() {
         assert!(service.bluetooth.saved.automatic.is_none());
         service.start_discovery().unwrap();
     };
+
     tokio::select! {
         _ = watch_sleep(&state) => panic!("sleep watcher exited"),
         _ = exercise => (),

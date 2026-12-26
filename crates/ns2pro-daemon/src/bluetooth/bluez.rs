@@ -47,6 +47,7 @@ impl Backend for Bluez {
         if self.session.is_none() {
             self.session = Some(Session::new().await.map_err(problem)?);
         }
+
         let session = self.session.as_ref().unwrap();
         let mut names = match session.adapter_names().await {
             Ok(names) => names,
@@ -58,6 +59,7 @@ impl Backend for Bluez {
         if names.is_empty() {
             return Err(Issue::Missing);
         }
+
         names.sort();
         let mut issue = Issue::Disabled;
         for name in names {
@@ -68,6 +70,7 @@ impl Backend for Bluez {
                 Err(e) => issue = problem(e),
             }
         }
+
         Err(issue)
     }
 
@@ -84,11 +87,13 @@ impl Backend for Bluez {
             })
             .await
             .map_err(problem)?;
+
         let mut events = adapter
             .discover_devices_with_changes()
             .await
             .map_err(problem)?;
         let mut health = tokio::time::interval(Duration::from_secs(2));
+
         loop {
             tokio::select! {
                 _ = health.tick() => {
@@ -99,11 +104,13 @@ impl Backend for Bluez {
                 event = events.next() => match event {
                     Some(AdapterEvent::DeviceAdded(address)) => {
                         let device = adapter.device(address).map_err(problem)?;
+
                         // BlueR includes cached devices and repeats DeviceAdded
                         // when properties arrive later. Require a current RSSI.
                         if property(device.rssi().await)?.is_none() {
                             continue;
                         }
+
                         if let Some(mut data) = property(device.manufacturer_data().await)? {
                             if let Some(payload) = data.remove(&COMPANY) {
                                 emit(Event::Advertisement(address.0, COMPANY, payload));
@@ -151,6 +158,7 @@ impl Link for Connection {
         let device = adapter.device(bluer::Address(attempt.address))?;
         let mut events = device.events().await?;
         self.device = Some(device);
+
         Ok(Box::pin(async move {
             while let Some(DeviceEvent::PropertyChanged(change)) = events.next().await {
                 if matches!(
@@ -173,6 +181,7 @@ impl Link for Connection {
                 return Err(error.into());
             }
         }
+
         Ok(())
     }
 
@@ -184,6 +193,7 @@ impl Link for Connection {
                 return Ok(());
             }
         }
+
         Err(Fault::Missing)
     }
 
@@ -191,6 +201,7 @@ impl Link for Connection {
         let mut common = None;
         let mut pro = None;
         let service = self.service.as_ref().ok_or(Fault::Missing)?;
+
         for characteristic in service.characteristics().await? {
             match characteristic.uuid().await?.to_string().as_str() {
                 COMMAND if characteristic.flags().await?.write_without_response => {
@@ -203,6 +214,7 @@ impl Link for Connection {
                 _ => (),
             }
         }
+
         self.command.as_ref().ok_or(Fault::Missing)?;
         let uuid = if pro.is_some() { PRO_UUID } else { COMMON_UUID };
         self.input = Some(pro.or(common).ok_or(Fault::Missing)?);
@@ -225,6 +237,7 @@ impl Link for Connection {
 
     fn native(&self) -> Result<bool, Fault> {
         let address = self.device.as_ref().ok_or(Fault::Lost)?.address();
+
         native_gamepad(&address.to_string()).map_err(|e| {
             if e.kind() == std::io::ErrorKind::PermissionDenied {
                 Fault::Denied
@@ -238,6 +251,7 @@ impl Link for Connection {
         // BlueR schedules StopNotify when the stream drops. Give that task
         // a turn to send it before requesting a device disconnect.
         tokio::task::yield_now().await;
+
         if self.owned {
             self.device
                 .as_ref()
@@ -245,6 +259,7 @@ impl Link for Connection {
                 .disconnect()
                 .await?;
         }
+
         Ok(())
     }
 }
@@ -254,11 +269,13 @@ impl Link for Connection {
 // working native device in that case rather than duplicating its events.
 fn native_gamepad(address: &str) -> std::io::Result<bool> {
     use std::{fs, path::Path};
+
     for entry in fs::read_dir("/sys/class/input")? {
         let entry = entry?;
         if !entry.file_name().as_encoded_bytes().starts_with(b"event") {
             continue;
         }
+
         let device = entry.path().join("device");
         let identity = || -> std::io::Result<Option<String>> {
             if fs::read_to_string(device.join("id/bustype"))?.trim() != "0005"
@@ -267,8 +284,10 @@ fn native_gamepad(address: &str) -> std::io::Result<bool> {
             {
                 return Ok(None);
             }
+
             fs::read_to_string(device.join("uniq")).map(Some)
         };
+
         let unique = match identity() {
             Ok(Some(unique)) => unique,
             Ok(None) => continue,
@@ -279,10 +298,12 @@ fn native_gamepad(address: &str) -> std::io::Result<bool> {
         if !unique.trim().is_empty() && !unique.trim().eq_ignore_ascii_case(address) {
             continue;
         }
+
         let node = Path::new("/dev/input").join(entry.file_name());
         if crate::gamepad::native(&node, evdev::BusType::BUS_BLUETOOTH)? {
             return Ok(true);
         }
     }
+
     Ok(false)
 }

@@ -1,4 +1,5 @@
 //! Diagnostics runs once. Only a serving mode can start the daemon.
+
 use std::ffi::OsString;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +38,7 @@ mod tests {
             Command::parse(std::iter::empty()),
             Ok(Command::Run(Mode::Live))
         );
+
         let flags = [
             ("--replay-only", Command::Run(Mode::ReplayOnly)),
             ("--replay-uinput", Command::Run(Mode::ReplayUinput)),
@@ -47,10 +49,12 @@ mod tests {
                 &Command::parse([OsString::from(flag)].into_iter()).unwrap(),
                 command
             );
+
             for (other, _) in &flags {
                 assert!(Command::parse([flag, other].into_iter().map(OsString::from)).is_err());
             }
         }
+
         assert!(Command::parse(std::iter::once(OsString::from_vec(vec![0xff]))).is_err());
     }
 }

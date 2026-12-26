@@ -1,5 +1,6 @@
 //! On-demand discovery. Only the worker sees BlueZ objects. A scan token
 //! fences late callbacks, and private addresses never become public handles.
+
 mod bluez;
 mod gatt;
 mod recovery;
@@ -20,6 +21,7 @@ use tokio::{
 const SCAN_TIME: Duration = Duration::from_secs(30);
 const RETRY: Duration = Duration::from_secs(4);
 const COMPANY: u16 = 0x0553;
+
 type Address = [u8; 6];
 type Adapter = Result<String, Issue>;
 
@@ -121,6 +123,7 @@ impl Playback {
             self.current.discovering = false;
             self.bluetooth.scan = None;
         }
+
         self.bluetooth.attempt = None;
         self.bluetooth.retry = None;
         self.bluetooth.ready_since = None;
@@ -150,6 +153,7 @@ impl Playback {
         {
             return;
         }
+
         if self.bluetooth.adapter != adapter {
             self.set_adapter(adapter);
             self.notify();
@@ -162,6 +166,7 @@ impl Playback {
             Err(Issue::Denied) => Availability::PermissionDenied,
             Err(_) => Availability::Unavailable,
         };
+
         if self.bluetooth.adapter != adapter || self.current.bluetooth != availability {
             self.clear_results();
             self.show_saved();
@@ -175,6 +180,7 @@ impl Playback {
         if self.bluetooth.sleeping {
             return Err(ServiceError::Unavailable("system sleeping".into()));
         }
+
         let adapter = self
             .bluetooth
             .adapter
@@ -183,6 +189,7 @@ impl Playback {
                 Issue::Denied => ServiceError::PermissionDenied("Bluetooth access denied".into()),
                 _ => ServiceError::Unavailable("Bluetooth LE adapter unavailable".into()),
             })?;
+
         self.clear_results();
         self.bluetooth.next -= 1;
         self.bluetooth.scan = Some(Scan {
@@ -191,6 +198,7 @@ impl Playback {
             deadline: Instant::now() + SCAN_TIME,
         });
         self.current.discovering = true;
+
         self.notify();
         self.bluetooth.wake.notify_one();
         Ok(())
@@ -201,6 +209,7 @@ impl Playback {
             self.require_idle()?;
             return Err(ServiceError::InvalidState("no discovery running".into()));
         }
+
         self.clear_results();
         self.finish_scan();
         Ok(())
@@ -226,6 +235,7 @@ impl Playback {
         if !self.bluetooth.candidates.iter().any(|c| c.id == id) {
             return Err(ServiceError::UnknownDevice("unknown scan result".into()));
         }
+
         // Retain just this adapter and address for the upcoming GATT step.
         self.bluetooth.candidates.retain(|c| c.id == id);
         self.current
@@ -246,6 +256,7 @@ impl Playback {
         if !self.scanning(token) {
             return;
         }
+
         let candidates = &mut self.bluetooth.candidates;
         match event {
             Event::Advertisement(address, company, data) => {
@@ -254,6 +265,7 @@ impl Playback {
                 {
                     return;
                 }
+
                 self.bluetooth.next -= 1;
                 let saved = self
                     .bluetooth
@@ -263,6 +275,7 @@ impl Playback {
                     .find(|r| r.address == address);
                 let id = saved.map_or(self.bluetooth.next, |r| r.id);
                 candidates.push(Candidate { address, id });
+
                 let number = token - self.bluetooth.next;
                 self.current.devices.push(Device {
                     id,
@@ -279,6 +292,7 @@ impl Playback {
                 self.current.devices.retain(|d| d.id != removed.id);
             }
         }
+
         self.notify();
     }
 }
@@ -303,12 +317,14 @@ async fn worker<L: gatt::Link>(
     mut link: impl FnMut() -> L,
 ) {
     let wake = state.lock().unwrap().bluetooth.wake.clone();
+
     loop {
         let (scan, attempt, retry, sleeping) = {
             let service = state.lock().unwrap();
             if service.stopping() {
                 return;
             }
+
             (
                 service.bluetooth.scan.clone(),
                 service.bluetooth.attempt.clone(),
@@ -316,18 +332,22 @@ async fn worker<L: gatt::Link>(
                 service.bluetooth.sleeping,
             )
         };
+
         if sleeping {
             wake.notified().await;
             continue;
         }
+
         if let Some(retry) = retry {
             recovery::retry(state, &mut backend, retry).await;
             continue;
         }
+
         if let Some(attempt) = attempt {
             gatt::serve(state, &attempt, link()).await;
             continue;
         }
+
         if let Some(scan) = scan {
             // Dropping the scan future releases our discovery stream even
             // when setup or a device property read is still pending.
@@ -339,6 +359,7 @@ async fn worker<L: gatt::Link>(
                     state.lock().unwrap().discovery_event(scan.token, event);
                 }) => result,
             };
+
             let mut service = state.lock().unwrap();
             if service.scanning(scan.token) {
                 // Finish here without waking this worker again. Keep errors
@@ -347,6 +368,7 @@ async fn worker<L: gatt::Link>(
                 service.show_saved();
                 service.bluetooth.scan = None;
                 service.current.discovering = false;
+
                 match result {
                     Ok(()) => service.notify(),
                     Err(issue) => service.adapter_changed(Err(issue)),
@@ -361,6 +383,7 @@ async fn worker<L: gatt::Link>(
                 }
             }
         }
+
         tokio::select! {
             _ = wake.notified() => (),
             _ = sleep(RETRY) => (),

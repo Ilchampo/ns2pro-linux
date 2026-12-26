@@ -58,6 +58,7 @@ async fn slow_preference_writes_allow_input_and_usb_but_commands_wait_for_comple
         }
         assert_eq!(writes.recv().await.unwrap(), (Some(bt.id), 1));
         assert_eq!(changes.recv().await.unwrap().input.pressed, [Button::A]);
+
         send.try_send(packet(PRO_UUID, "idle")).unwrap();
         let released = changes.recv().await.unwrap();
         assert!(released.input.pressed.is_empty());
@@ -76,6 +77,7 @@ async fn slow_preference_writes_allow_input_and_usb_but_commands_wait_for_comple
         let mut disconnect = pin!(service.disconnect());
         assert!(poll_once(&mut disconnect).await.is_none());
         assert!(service.get_snapshot().0.active.is_none());
+
         release.send(()).unwrap();
         assert_eq!(writes.recv().await.unwrap(), (None, 1));
         assert!(poll_once(&mut disconnect).await.is_none());
@@ -85,6 +87,7 @@ async fn slow_preference_writes_allow_input_and_usb_but_commands_wait_for_comple
         let mut forget = pin!(service.forget(bt.id));
         assert!(poll_once(&mut forget).await.is_none());
         assert_eq!(writes.recv().await.unwrap(), (None, 0));
+
         let controller = || {
             service
                 .get_snapshot()
@@ -98,6 +101,7 @@ async fn slow_preference_writes_allow_input_and_usb_but_commands_wait_for_comple
             service.reconnect(bt.id),
             Err(ServiceError::Busy(_))
         ));
+
         state.lock().unwrap().shutdown();
         assert!(poll_once(&mut forget).await.is_none());
         release.send(()).unwrap();
@@ -105,6 +109,7 @@ async fn slow_preference_writes_allow_input_and_usb_but_commands_wait_for_comple
         assert!(controller().is_none());
         assert!(writes.recv().await.is_err());
     };
+
     timeout(Duration::from_secs(10), async {
         tokio::join!(serve(&state, &bt, link), exercise);
     })
@@ -137,16 +142,19 @@ async fn output_failure_never_saves_a_new_controller_or_retries_a_saved_one() {
                 assert_eq!(changes.try_recv().unwrap().input.pressed, [Button::A]);
                 assert_eq!(s.bluetooth.saved.automatic, Some(bt.id));
             }
+
             s.gamepad.fail_writes(kind);
             assert_eq!(s.bluetooth_report(&bt, report, false), Err(failure));
             assert_eq!(s.bluetooth.issue(), Some(failure.0));
             assert!(s.bluetooth.ready_since.is_none());
             assert!(s.bluetooth.retry.is_none());
             assert!(s.bluetooth.saved.automatic.is_none());
+
             let idle = changes.try_recv().unwrap();
             assert!(idle.active.is_none());
             assert_eq!(idle.input, Snapshot::default().input);
             assert_eq!(idle.devices[0].saved, was_ready);
+
             assert_eq!(
                 s.bluetooth_report(&bt, report, false),
                 Err(Failure(Issue::Reports, Fault::Lost))
@@ -166,11 +174,14 @@ async fn held_button_crosses_usb_and_back_without_a_second_key_down() {
     let held = wireless("button-A");
     let press = [*KeyEvent::new(KeyCode::BTN_EAST, 1)];
     let release = [*KeyEvent::new(KeyCode::BTN_EAST, 0)];
+
     s.bluetooth_report(&bt, held, false).unwrap();
     assert_eq!(*frames.lock().unwrap(), [press]);
+
     let usb = attach(&mut s, 1);
     s.usb_report(&usb, held, false).unwrap();
     assert_eq!(*frames.lock().unwrap(), [press, release]);
+
     s.usb_failed(&usb, Error::Removed);
     let resumed = s.bluetooth.attempt.clone().unwrap();
     s.bluetooth_report(&resumed, held, false).unwrap();
@@ -178,6 +189,7 @@ async fn held_button_crosses_usb_and_back_without_a_second_key_down() {
     s.bluetooth_report(&resumed, wireless("idle"), false)
         .unwrap();
     assert_eq!(*frames.lock().unwrap(), [press, release]);
+
     s.bluetooth_report(&resumed, held, false).unwrap();
     s.disconnect().unwrap();
     assert_eq!(*frames.lock().unwrap(), [press, release, press, release]);
@@ -188,11 +200,13 @@ async fn held_button_crosses_usb_and_back_without_a_second_key_down() {
 async fn charger_and_failed_usb_setup_do_not_interrupt_wireless_input() {
     let (state, bt, _changes) = connecting();
     let mut s = state.lock().unwrap();
+
     // No data interface on the charger. External power is telemetry only.
     s.bluetooth_report(&bt, wireless("charging"), true).unwrap();
     s.usb_devices(vec![], None);
     assert_eq!(s.current.input.external_power, Some(true));
     assert!(s.usb_request().is_none());
+
     for (id, error) in [
         Error::Denied,
         Error::NativeDenied,
@@ -206,6 +220,7 @@ async fn charger_and_failed_usb_setup_do_not_interrupt_wireless_input() {
         let usb = attach(&mut s, id as u64 + 1);
         s.bluetooth_report(&bt, wireless("button-A"), true).unwrap();
         let held = s.current.input.clone();
+
         s.usb_failed(&usb, error);
         assert_active(&s, Transport::Bluetooth, true);
         assert_eq!(s.current.input, held);
@@ -221,17 +236,20 @@ async fn charger_and_failed_usb_setup_do_not_interrupt_wireless_input() {
 async fn switching_both_ways_retires_callbacks_and_publishes_neutral_before_input() {
     let (state, mut bt, changes) = connecting();
     let mut s = state.lock().unwrap();
+
     for id in 1..=10 {
         s.bluetooth_report(&bt, wireless("button-A"), true).unwrap();
         let usb = attach(&mut s, id);
         assert_active(&s, Transport::Bluetooth, true);
         assert_eq!(s.current.input.pressed, [Button::A]);
         while changes.try_recv().is_ok() {}
+
         s.usb_report(&usb, wireless("button-B"), true).unwrap();
         let neutral = changes.try_recv().unwrap();
         assert_eq!(neutral.input, Snapshot::default().input);
         assert!(!neutral.active.unwrap().connected);
         assert_eq!(changes.try_recv().unwrap().input.pressed, [Button::B]);
+
         assert!(s.bluetooth_report(&bt, Report::default(), true).is_err());
         s.end_bluetooth(&bt, Some(Failure(Issue::Reports, Fault::Lost)));
         assert_active(&s, Transport::Usb, true);
@@ -239,6 +257,7 @@ async fn switching_both_ways_retires_callbacks_and_publishes_neutral_before_inpu
         assert_eq!(s.current.input.pressed, [Button::B]);
         assert!(s.bluetooth.retry.is_none());
         assert!(changes.is_empty());
+
         s.usb_failed(&usb, Error::Removed);
         assert_active(&s, Transport::Bluetooth, false);
         assert_eq!(s.current.active.as_ref().unwrap().device_id, Some(bt.id));
@@ -255,9 +274,11 @@ async fn switching_both_ways_retires_callbacks_and_publishes_neutral_before_inpu
 async fn usb_during_gatt_setup_cancels_the_lease_and_can_return_to_the_selection() {
     let (state, bt, _changes) = connecting();
     let (link, _send, log) = script(Scenario::Stream);
+
     let insert = async {
         tokio::time::sleep(Duration::from_millis(10)).await;
         assert!(log.borrow().subscribed);
+
         let mut s = state.lock().unwrap();
         let usb = attach(&mut s, 1);
         assert_active(&s, Transport::Bluetooth, false);
@@ -265,12 +286,15 @@ async fn usb_during_gatt_setup_cancels_the_lease_and_can_return_to_the_selection
         assert_active(&s, Transport::Usb, true);
         usb
     };
+
     let (_, usb) = tokio::join!(serve(&state, &bt, link), insert);
     assert!(log.borrow().released && log.borrow().closed);
+
     let mut s = state.lock().unwrap();
     s.usb_failed(&usb, Error::Removed);
     assert_active(&s, Transport::Bluetooth, false);
     assert!(!s.controller.is_current(&bt.session));
+
     let pending = attach(&mut s, 2);
     s.disconnect().unwrap();
     assert!(!s.usb_current(&pending));
@@ -284,13 +308,16 @@ async fn concurrent_losses_and_pending_retry_cannot_steal_usb_or_restart_after_d
         let mut s = state.lock().unwrap();
         s.bluetooth_report(&bt, wireless("button-A"), true).unwrap();
         let usb = attach(&mut s, 1);
+
         if wireless_first {
             s.end_bluetooth(&bt, Some(Failure(Issue::Reports, Fault::Lost)));
             assert!(s.bluetooth.retry.is_some());
         }
+
         s.usb_report(&usb, wireless("button-B"), true).unwrap();
         assert!(s.bluetooth.retry.is_none());
         assert_active(&s, Transport::Usb, true);
+
         s.disconnect().unwrap();
         s.usb_failed(&usb, Error::Removed);
         s.end_bluetooth(&bt, Some(Failure(Issue::Reports, Fault::Lost)));
@@ -310,6 +337,7 @@ async fn losing_both_transports_in_either_order_leaves_one_neutral_retry() {
         let usb = attach(&mut s, 1);
         let lost =
             |s: &mut Playback| s.end_bluetooth(&bt, Some(Failure(Issue::Reports, Fault::Lost)));
+
         if wireless_first {
             lost(&mut s);
             s.usb_failed(&usb, Error::Removed);
@@ -317,11 +345,13 @@ async fn losing_both_transports_in_either_order_leaves_one_neutral_retry() {
             s.usb_failed(&usb, Error::Removed);
             lost(&mut s);
         }
+
         assert_active(&s, Transport::Bluetooth, false);
         assert!(s.bluetooth.retry.is_some());
         assert_eq!(s.bluetooth.retries, 1);
         assert!(s.usb_request().is_none());
         assert!(!s.controller.is_current(&bt.session));
+
         s.disconnect().unwrap();
         assert!(s.current.active.is_none());
         assert!(s.bluetooth.retry.is_none());

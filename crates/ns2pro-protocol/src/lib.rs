@@ -18,6 +18,7 @@ use ns2pro_core::{BatteryLevel, Button, Buttons, DPad, Power, Report, Stick};
 
 /// Common input notification (USB report 0x05).
 pub const COMMON_UUID: &str = "ab7de9be-89fe-49ad-828f-118f09df7fd2";
+
 /// Pro Controller input notification (USB report 0x09).
 pub const PRO_UUID: &str = "7492866c-ec3e-4619-8258-32755ffcc0f8";
 
@@ -25,16 +26,22 @@ pub const PRO_UUID: &str = "7492866c-ec3e-4619-8258-32755ffcc0f8";
 pub enum DecodeError {
     #[error("missing USB report ID")]
     MissingReportId,
+
     #[error("unsupported USB input report ID {0:#04x}")]
     UnsupportedReportId(u8),
+
     #[error("unsupported Bluetooth input characteristic")]
     UnsupportedCharacteristic,
+
     #[error("expected 63 input payload bytes, received {0}")]
     InvalidLength(usize),
+
     #[error("motion data length {0} exceeds the 40-byte field")]
     InvalidMotionLength(u8),
+
     #[error("battery level {0} is outside 0..=9")]
     InvalidBatteryLevel(u8),
+
     #[error("opposing D-pad directions pressed simultaneously")]
     ConflictingDirections,
 }
@@ -52,6 +59,7 @@ pub fn decode_usb(packet: &[u8]) -> Result<Report, DecodeError> {
         0x09 => Layout::Pro,
         _ => return Err(DecodeError::UnsupportedReportId(id)),
     };
+
     decode(layout, payload)
 }
 
@@ -65,6 +73,7 @@ pub fn decode_ble(characteristic: &str, value: &[u8]) -> Result<Report, DecodeEr
     } else {
         return Err(DecodeError::UnsupportedCharacteristic);
     };
+
     decode(layout, value)
 }
 
@@ -72,6 +81,7 @@ fn decode(layout: Layout, payload: &[u8]) -> Result<Report, DecodeError> {
     let data: &[u8; 63] = payload
         .try_into()
         .map_err(|_| DecodeError::InvalidLength(payload.len()))?;
+
     match layout {
         Layout::Common => common(data),
         Layout::Pro => pro(data),
@@ -82,6 +92,7 @@ fn decode(layout: Layout, payload: &[u8]) -> Result<Report, DecodeError> {
 // even for the same physical face buttons.
 fn common(data: &[u8; 63]) -> Result<Report, DecodeError> {
     let (right, center, left, grip) = (data[4], data[5], data[6], data[7]);
+
     let voltage = u16::from_le_bytes([data[31], data[32]]);
     let charging = match data[33] {
         0x34 => Some(true),
@@ -124,10 +135,12 @@ fn pro(data: &[u8; 63]) -> Result<Report, DecodeError> {
     if data[14] > 40 {
         return Err(DecodeError::InvalidMotionLength(data[14]));
     }
+
     let power = data[1];
     let raw_level = (power >> 2) & 0x0f;
     let level =
         BatteryLevel::new(raw_level, 9).ok_or(DecodeError::InvalidBatteryLevel(raw_level))?;
+
     let (right, left, center) = (data[2], data[3], data[4]);
 
     Ok(Report {
@@ -167,6 +180,7 @@ fn buttons(fields: [(Button, u8); 17]) -> Buttons {
     for (button, bits) in fields {
         held.set(button, bits != 0);
     }
+
     held
 }
 
@@ -190,6 +204,7 @@ fn dpad(byte: u8, masks: [u8; 4]) -> Result<DPad, DecodeError> {
 fn stick(low: u8, shared: u8, high: u8) -> Stick {
     let x = i16::from(low) | (i16::from(shared & 0x0f) << 8);
     let y = i16::from(shared >> 4) | (i16::from(high) << 4);
+
     Stick {
         x: x - Stick::RAW_CENTER,
         y: y - Stick::RAW_CENTER,

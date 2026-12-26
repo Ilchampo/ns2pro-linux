@@ -15,6 +15,7 @@ fn port(instance: &str) -> hidraw::Port {
 fn class_walk_requires_exact_usb_identity_and_controller_interface() {
     let root = std::env::temp_dir().join(format!("ns2pro-sysfs-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
+
     let class = root.join("class");
     let usb = root.join("1-3");
     let interface = usb.join("1-3:1.0");
@@ -22,6 +23,7 @@ fn class_walk_requires_exact_usb_identity_and_controller_interface() {
     fs::create_dir_all(&hid).unwrap();
     fs::create_dir_all(class.join("hidraw7")).unwrap();
     symlink(&hid, class.join("hidraw7/device")).unwrap();
+
     let fields = [
         (usb.join("idVendor"), "057e", "045e"),
         (usb.join("idProduct"), "2069", "2009"),
@@ -40,16 +42,19 @@ fn class_walk_requires_exact_usb_identity_and_controller_interface() {
     for (path, good, _) in &fields {
         fs::write(path, format!("{good}\n")).unwrap();
     }
+
     let scan = || hidraw::list_hidraw_class(&class).unwrap();
     assert_eq!(
         scan(),
         [port(hid.canonicalize().unwrap().to_str().unwrap())]
     );
+
     for (path, good, bad) in &fields {
         fs::write(path, bad).unwrap();
         assert!(scan().is_empty(), "{path:?}");
         fs::write(path, good).unwrap();
     }
+
     fs::remove_dir_all(&usb).unwrap();
     assert!(scan().is_empty());
     fs::remove_dir_all(root).unwrap();
@@ -59,13 +64,17 @@ fn class_walk_requires_exact_usb_identity_and_controller_interface() {
 fn only_the_vendor_interface_with_both_bulk_directions_qualifies() {
     use linux::bulk_pair;
     use rusb::Direction::*;
+
     let endpoints = [(Out, 3), (In, 0x85)];
     let vendor = (0xff, 0, 0);
+
     assert_eq!(bulk_pair(vendor, 0, endpoints.into_iter()), Some((0x85, 3)));
     assert_eq!(bulk_pair(vendor, 1, endpoints.into_iter()), None);
+
     for class in [(3, 0, 0), (0xff, 1, 0), (0xff, 0, 1)] {
         assert_eq!(bulk_pair(class, 0, endpoints.into_iter()), None);
     }
+
     for ep in endpoints {
         assert_eq!(bulk_pair(vendor, 0, [ep].into_iter()), None);
     }
@@ -78,6 +87,7 @@ struct Trace {
     released: bool,
     closed: bool,
 }
+
 type Log = Rc<RefCell<Trace>>;
 
 struct Script {
@@ -101,6 +111,7 @@ impl Script {
         }
     }
 }
+
 impl Drop for Script {
     fn drop(&mut self) {
         self.log.borrow_mut().closed = true;
@@ -123,6 +134,7 @@ impl Input for Script {
         if let Some(error) = self.claim_error {
             return Err(error);
         }
+
         Ok(Claim(self.log.clone(), self.reply_error))
     }
 
@@ -136,6 +148,7 @@ impl Input for Script {
         if let Some(native) = self.native_after_read.take() {
             self.native = native;
         }
+
         buf[..data.len()].copy_from_slice(&data);
         Ok(data.len())
     }
@@ -151,6 +164,7 @@ impl Config for Claim {
         let trace = self.0.borrow();
         let sent = trace.writes.last().unwrap();
         buf[..8].copy_from_slice(&[sent[0], 1, 0, sent[3], 0, 0xf8, 0, 0]);
+
         if trace.writes.len() == 2 {
             match self.1 {
                 Some(Error::Protocol) => buf[1] = 4, // NACK
@@ -158,6 +172,7 @@ impl Config for Claim {
                 None => {}
             }
         }
+
         Ok(8)
     }
 }
@@ -186,6 +201,7 @@ fn first_report_uses_native_input_status_after_the_read() {
             let mut script = Script::new(&log);
             script.native = Ok(initial);
             script.native_after_read = Some(after_read);
+
             if !needs_configuration {
                 script.reads.clear(); // Already streaming, no initial timeout.
             }
@@ -200,6 +216,7 @@ fn first_report_uses_native_input_status_after_the_read() {
                     Ok(())
                 },
             );
+
             assert_eq!(log.borrow().claims, usize::from(needs_configuration));
             match after_read {
                 Ok(native) => {
@@ -223,6 +240,7 @@ fn silent_controller_configures_once_then_only_decoded_reports_reach_output() {
     script
         .reads
         .extend([Ok(vec![9; 63]), Ok(case.usb), Err(Error::Removed)]);
+
     let mut received = Vec::new();
     let result = stream(
         script,
@@ -233,8 +251,10 @@ fn silent_controller_configures_once_then_only_decoded_reports_reach_output() {
             Ok(())
         },
     );
+
     assert_eq!(result, Err(Error::Removed));
     assert_eq!(received, [(case.expected.unwrap(), false)]);
+
     let trace = log.borrow();
     assert_eq!(trace.claims, 1);
     assert!(trace.closed);
@@ -278,10 +298,12 @@ fn failures_release_every_acquired_resource_without_publishing() {
                 true
             }
         };
+
         assert_eq!(
             stream(script, || true, |_, _| panic!("premature input")),
             Err(fault)
         );
+
         let trace = log.borrow();
         assert!(trace.closed);
         assert_eq!(trace.released, claimed);
@@ -303,9 +325,11 @@ fn unknown_native_access_and_cancellation_never_enable_fallback() {
     let log = Log::default();
     let mut script = Script::new(&log);
     script.native = Err(Error::Denied);
+
     assert_eq!(stream(script, || true, |_, _| panic!()), Err(Error::Denied));
     assert!(log.borrow().closed);
     assert_eq!(log.borrow().claims, 0);
+
     let log = Log::default();
     assert_eq!(
         stream(
@@ -315,6 +339,7 @@ fn unknown_native_access_and_cancellation_never_enable_fallback() {
         ),
         Err(Error::Cancelled)
     );
+
     let trace = log.borrow();
     assert!(trace.released && trace.closed);
     assert_eq!(trace.writes.len(), 1);
@@ -362,6 +387,7 @@ fn output_failure_retires_usb_even_when_only_native_availability_changed() {
         s.gamepad.fail_writes(kind);
         assert_eq!(s.usb_report(&session, report, false), Err(error));
         assert_eq!(s.usb_issue, Some(issue));
+
         let idle = changes.try_recv().unwrap();
         assert_eq!(idle.usb, availability);
         assert!(idle.active.is_none());
@@ -379,6 +405,7 @@ fn output_failure_retires_usb_even_when_only_native_availability_changed() {
 fn cold_start_native_stream_timeout_and_replug_invalidate_old_handles() {
     let (mut service, changes) = service();
     let mut catalog = Catalog::default();
+
     catalog.refresh(vec![port("first")], &mut service);
     let (id, session) = service.usb_request().unwrap();
     let connecting = changes.try_recv().unwrap();
@@ -388,6 +415,7 @@ fn cold_start_native_stream_timeout_and_replug_invalidate_old_handles() {
         service.start(Transport::Usb),
         Err(ServiceError::Busy(_))
     ));
+
     let log = Log::default();
     let mut script = Script::new(&log);
     script.native = Ok(true);
@@ -397,22 +425,27 @@ fn cold_start_native_stream_timeout_and_replug_invalidate_old_handles() {
     assert_eq!(fault, Error::Timeout);
     assert_eq!(log.borrow().claims, 0);
     assert!(log.borrow().closed);
+
     let mut service = state.into_inner().unwrap();
     let ready = changes.try_recv().unwrap();
     assert_eq!(ready.usb, Availability::Ready);
     assert!(ready.active.unwrap().connected);
     assert!(ready.input.pressed.contains(&Button::A));
+
     service.usb_failed(&session, fault);
     let idle = changes.try_recv().unwrap();
     assert_eq!(idle.input, Snapshot::default().input);
     assert!(idle.active.is_none());
+
     catalog.refresh(vec![port("first")], &mut service);
     assert!(service.usb_request().is_none()); // no retry loop
+
     service.connect(id).unwrap();
     let (_, pending) = service.usb_request().unwrap();
     catalog.refresh(vec![], &mut service);
     assert!(!service.usb_current(&pending));
     assert!(service.current.devices.is_empty());
+
     catalog.refresh(vec![port("second")], &mut service);
     let (new_id, new_session) = service.usb_request().unwrap();
     assert_ne!(id, new_id);
@@ -422,16 +455,19 @@ fn cold_start_native_stream_timeout_and_replug_invalidate_old_handles() {
     );
     service.usb_failed(&pending, Error::Removed);
     assert!(service.usb_current(&new_session));
+
     service.usb_failed(&new_session, Error::Denied);
     assert_eq!(service.current.usb, Availability::PermissionDenied);
     assert!(matches!(
         service.connect(id),
         Err(ServiceError::UnknownDevice(_))
     ));
+
     service.connect(new_id).unwrap();
     service.disconnect().unwrap();
     catalog.refresh(vec![port("second")], &mut service);
     assert!(service.usb_request().is_none());
+
     service.connect(new_id).unwrap();
     service.shutdown();
     assert!(service.stopping());
@@ -444,9 +480,11 @@ fn one_scan_can_replace_a_pending_attempt_on_the_same_hidraw_node() {
     let mut catalog = Catalog::default();
     catalog.refresh(vec![], &mut service);
     assert!(changes.is_empty());
+
     catalog.refresh(vec![port("first")], &mut service);
     let (id, first) = service.usb_request().unwrap();
     changes.try_recv().unwrap();
+
     catalog.refresh(vec![port("replacement")], &mut service);
     assert!(changes.try_recv().unwrap().active.is_none());
     let next = changes.try_recv().unwrap().active.unwrap();
@@ -462,20 +500,24 @@ fn hotplug_initializes_then_unplug_clears_held_controls_and_power() {
     catalog.refresh(vec![], &mut service);
     catalog.refresh(vec![port("attached")], &mut service);
     let (_, session) = service.usb_request().unwrap();
+
     let log = Log::default();
     let mut script = Script::new(&log);
     script.native = Ok(true);
     script.reads.extend([Ok(held().usb), Err(Error::Removed)]);
+
     let state = Mutex::new(service);
     let fault = serve(script, &state, &session).unwrap_err();
     assert_eq!(fault, Error::Removed);
     state.lock().unwrap().usb_failed(&session, fault);
     assert!(log.borrow().released && log.borrow().closed);
     assert_eq!(changes.try_recv().unwrap().usb, Availability::Unavailable);
+
     let active = changes.try_recv().unwrap();
     assert_eq!(active.usb, Availability::Ready);
     assert!(active.input.level.is_some());
     assert!(active.input.pressed.contains(&Button::A));
+
     let removed = changes.try_recv().unwrap();
     assert_eq!(
         removed,
@@ -492,6 +534,7 @@ fn permission_failures_identify_the_operation_and_clear_on_retry() {
     let mut catalog = Catalog::default();
     catalog.refresh(vec![port("first")], &mut s);
     let (id, _) = s.usb_request().unwrap();
+
     for (error, issue) in [
         (
             Error::from(io::Error::from(io::ErrorKind::PermissionDenied)),
@@ -509,12 +552,14 @@ fn permission_failures_identify_the_operation_and_clear_on_retry() {
         s.usb_failed(&session, error);
         assert_eq!(s.usb_issue, Some(issue));
         assert_eq!(s.current.input, Snapshot::default().input);
+
         let expected = if error == Error::OutputMissing {
             Availability::Unavailable
         } else {
             Availability::PermissionDenied
         };
         assert_eq!(s.current.usb, expected);
+
         s.connect(id).unwrap();
         assert!(s.usb_issue.is_none());
     }

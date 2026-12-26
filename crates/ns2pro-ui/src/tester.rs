@@ -1,4 +1,5 @@
 //! Read-only display of the same snapshots used by the connection manager.
+
 use std::{cell::Cell, f64::consts::TAU, rc::Rc};
 
 use gtk::{Align, Box, DrawingArea, Grid, Label, Orientation::*, cairo, prelude::*};
@@ -6,6 +7,7 @@ use ns2pro_dbus::{Button, DPad, Input, Snapshot};
 
 fn button_name(button: Button) -> &'static str {
     use Button::*;
+
     match button {
         A => "A",
         B => "B",
@@ -30,6 +32,7 @@ fn button_name(button: Button) -> &'static str {
 // The four indicators are ordered clockwise from the top.
 fn direction(dpad: DPad) -> (&'static str, [bool; 4]) {
     use DPad::*;
+
     match dpad {
         Neutral => ("Neutral", [false, false, false, false]),
         Up => ("Up", [true, false, false, false]),
@@ -74,6 +77,7 @@ fn diamond(parent: &Box, keys: &[Label; 4]) {
         .valign(Align::Center)
         .vexpand(true)
         .build();
+
     for (key, (x, y)) in keys.iter().zip([(1, 0), (2, 1), (1, 2), (0, 1)]) {
         grid.attach(key, x, y, 1, 1);
     }
@@ -97,6 +101,7 @@ fn draw_stick(
     if radius <= 0.0 {
         return Ok(());
     }
+
     cr.translate(f64::from(width) / 2.0, f64::from(height) / 2.0);
     cr.arc(0.0, 0.0, radius, 0.0, TAU);
     cr.set_source_rgb(0.10, 0.18, 0.28);
@@ -118,6 +123,7 @@ fn draw_stick(
     cr.set_source_rgb(0.36, 0.91, 0.81);
     cr.set_line_width(3.0);
     cr.stroke()?;
+
     cr.arc(x, y, 6.0, 0.0, TAU);
     cr.fill_preserve()?;
     cr.set_source_rgb(0.03, 0.39, 0.37);
@@ -129,6 +135,7 @@ fn stick_draw_func(
     axes: Rc<Cell<(i16, i16)>>,
 ) -> impl FnMut(&DrawingArea, &cairo::Context, i32, i32) {
     let mut reported = false;
+
     move |_, cr, width, height| {
         // Only this frame is lost. GTK supplies a fresh context on the next draw.
         if let Err(error) = draw_stick(cr, width, height, axes.get()) {
@@ -157,9 +164,11 @@ impl Stick {
         let axes = Rc::new(Cell::new((0, 0)));
         plot.set_draw_func(stick_draw_func(axes.clone()));
         column.append(&plot);
+
         let values = Label::new(Some("X 0   Y 0"));
         values.add_css_class("axes");
         column.append(&values);
+
         Self { plot, axes, values }
     }
 
@@ -186,12 +195,14 @@ pub struct Tester {
 impl Tester {
     pub fn new() -> Self {
         use Button::*;
+
         let panel = Box::new(Vertical, 10);
         panel.add_css_class("group");
         panel.add_css_class("tester");
         let top = Box::new(Horizontal, 4);
         top.set_homogeneous(true);
         panel.append(&top);
+
         let left = Stick::new(&top, "Left stick");
         let pad = column(&top, "D-pad");
         let arrows = ["↑", "→", "↓", "←"].map(cap);
@@ -199,6 +210,7 @@ impl Tester {
         let direction = Label::new(Some("Neutral"));
         pad.append(&direction);
         let right = Stick::new(&top, "Right stick");
+
         let face = column(&top, "Face buttons");
         let layout = [X, A, B, Y];
         let keys = layout.map(|b| cap(button_name(b)));
@@ -208,6 +220,7 @@ impl Tester {
         diamond(&face, &keys);
         let held = Label::new(Some("Released"));
         face.append(&held);
+
         let mut buttons: Vec<_> = layout.into_iter().zip(keys).collect();
         for row in [
             &[ZL, L, GL, LeftStick, RightStick, GR, R, ZR][..],
@@ -222,10 +235,12 @@ impl Tester {
             }
             panel.append(&group);
         }
+
         panel.append(&gtk::Separator::new(Horizontal));
         let last = Label::new(Some("Last press  —"));
         last.set_wrap(true);
         panel.append(&last);
+
         Self {
             panel,
             buttons,
@@ -249,10 +264,12 @@ impl Tester {
         let old = connected(previous).filter(|_| same_session);
         self.left.set(input.map_or((0, 0), |i| i.left));
         self.right.set(input.map_or((0, 0), |i| i.right));
+
         // Stick motion alone should not rebuild the button labels.
         if same_session && input.map(digital) == old.map(digital) {
             return;
         }
+
         let pressed = input.map_or(&[][..], |i| i.pressed.as_slice());
         let mut face = Vec::new();
         let mut recent = Vec::new();
@@ -266,11 +283,13 @@ impl Tester {
                 recent.push(button_name(*button));
             }
         }
+
         self.held.set_text(&if face.is_empty() {
             "Released".into()
         } else {
             face.join(" + ")
         });
+
         let pad = input.map_or(DPad::Neutral, |i| i.dpad);
         let (name, arrows) = direction(pad);
         self.direction.set_text(name);
@@ -280,6 +299,7 @@ impl Tester {
         if pad != DPad::Neutral && old.is_none_or(|i| i.dpad != pad) {
             recent.push(name);
         }
+
         // Keep taps observable even when press and release arrive in one GTK frame.
         if !recent.is_empty() {
             self.last

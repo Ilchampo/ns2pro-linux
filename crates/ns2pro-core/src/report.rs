@@ -29,6 +29,7 @@ pub struct Buttons(u32);
 impl Buttons {
     pub fn set(&mut self, button: Button, pressed: bool) {
         let mask = 1 << button as u32;
+
         if pressed {
             self.0 |= mask;
         } else {
@@ -66,8 +67,10 @@ pub struct Stick {
 impl Stick {
     /// Nominal center of an unsigned 12-bit reading before decoding.
     pub const RAW_CENTER: i16 = 2048;
+
     /// Lowest centered reading, one count farther from zero than the highest.
     pub const AXIS_MIN: i16 = -Self::RAW_CENTER;
+
     /// Highest centered reading.
     pub const AXIS_MAX: i16 = Self::RAW_CENTER - 1;
 }
@@ -110,6 +113,7 @@ pub struct Power {
     pub level: Option<BatteryLevel>,
     /// Raw battery voltage in millivolts, independent of any charge estimate.
     pub voltage_mv: Option<u16>,
+
     pub charging: Option<bool>,
     pub external_power: Option<bool>,
 }

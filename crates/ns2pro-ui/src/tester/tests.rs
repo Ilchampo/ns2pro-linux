@@ -50,6 +50,7 @@ fn a_plot_too_small_for_the_marker_skips_the_frame() {
     let surface = ImageSurface::create(Format::ARgb32, 16, 12).unwrap();
     let cr = Context::new(&surface).unwrap();
     draw_stick(&cr, 16, 12, (0, 0)).unwrap();
+
     surface
         .with_data(|pixels| assert!(pixels.iter().all(|&byte| byte == 0)))
         .unwrap();
@@ -75,6 +76,7 @@ fn failed_stick_frames_leave_input_and_later_draws_working() {
     let tester = Tester::new();
     let left = &tester.left;
     let mut draw = stick_draw_func(left.axes.clone());
+
     for _ in 0..2 {
         let cr = finished_context();
         draw(&left.plot, &cr, 104, 104);
@@ -86,6 +88,7 @@ fn failed_stick_frames_leave_input_and_later_draws_working() {
     active.input.left = (1024, 1024);
     active.input.right = (-2048, 0);
     active.input.pressed.push(Button::A);
+
     tester.update(&idle, &active);
     assert_eq!(left.values.text(), "X 1024   Y 1024");
     assert_eq!(tester.right.values.text(), "X -2048   Y 0");
@@ -96,6 +99,7 @@ fn failed_stick_frames_leave_input_and_later_draws_working() {
     draw(&left.plot, &cr, 104, 104);
     cr.status().unwrap();
     assert_marker(&surface, 74, 30);
+
     tester.update(&active, &idle);
     assert_eq!(tester.held.text(), "Released");
     assert_eq!(tester.last.text(), "Last press   A");
@@ -109,6 +113,7 @@ fn stick_marker_tracks_axes_and_resizes_with_the_drawing_area() {
     window.present();
     let plot = &tester.left.plot;
     let parent = plot.parent().unwrap();
+
     for (axes, width, height, x, y) in [
         ((0, 0), 104, 104, 52, 52),
         ((-2048, 0), 104, 104, 8, 52),
@@ -124,12 +129,14 @@ fn stick_marker_tracks_axes_and_resizes_with_the_drawing_area() {
         plot.allocate(width, height, -1, None);
         let snapshot = gtk::Snapshot::new();
         parent.snapshot_child(plot, &snapshot);
+
         let surface = ImageSurface::create(Format::ARgb32, width, height).unwrap();
         let cr = Context::new(&surface).unwrap();
         snapshot.to_node().unwrap().draw(&cr);
         cr.status().unwrap();
         assert_marker(&surface, x, y);
     }
+
     window.close();
 }
 
@@ -161,6 +168,7 @@ fn even_a_press_and_release_in_one_frame_leaves_a_record() {
     let tester = Tester::new();
     let idle = connected_state(Transport::Usb);
     assert_eq!(tester.buttons.len(), Button::ALL.len());
+
     for &button in Button::ALL {
         let mut pressed = idle.clone();
         pressed.input.pressed.push(button);
@@ -168,6 +176,7 @@ fn even_a_press_and_release_in_one_frame_leaves_a_record() {
         for (b, key) in &tester.buttons {
             assert_eq!(key.has_css_class("pressed"), *b == button);
         }
+
         tester.update(&pressed, &idle);
         assert!(
             tester
@@ -192,6 +201,7 @@ fn restored_snapshot_and_disconnect_reset_every_control() {
         active.input.dpad = DPad::DownLeft;
         active.input.left = (-2048, 2047);
         active.input.right = (2047, -2048);
+
         tester.update(&Snapshot::default(), &active);
         assert!(
             tester
@@ -201,10 +211,12 @@ fn restored_snapshot_and_disconnect_reset_every_control() {
         );
         assert_eq!(tester.held.text(), "X + A + B + Y");
         assert_eq!(tester.direction.text(), "Down-left");
+
         assert_eq!(tester.left.axes.get(), active.input.left);
         assert_eq!(tester.right.axes.get(), active.input.right);
         assert_eq!(tester.left.values.text(), "X -2048   Y 2047");
         assert_eq!(tester.right.values.text(), "X 2047   Y -2048");
+
         // An inactive snapshot must be neutral even if stale fields are supplied.
         let mut disconnected = active.clone();
         disconnected.active = None;
@@ -221,6 +233,7 @@ fn restored_snapshot_and_disconnect_reset_every_control() {
                 .iter()
                 .all(|key| !key.has_css_class("pressed"))
         );
+
         assert_eq!(tester.direction.text(), "Neutral");
         assert_eq!(tester.held.text(), "Released");
         assert_eq!(tester.last.text(), "Last press  —");

@@ -15,12 +15,16 @@ pub enum Rejection {
 #[derive(Debug, Clone)]
 pub struct Case {
     pub name: String,
+
     /// Complete USB read, including its report ID.
     pub usb: Vec<u8>,
+
     /// GATT characteristic UUID identifying the Bluetooth report layout.
     pub characteristic: &'static str,
+
     /// Notification value, without the USB report ID.
     pub notification: Vec<u8>,
+
     pub expected: Result<Report, Rejection>,
 }
 
@@ -50,6 +54,7 @@ fn common_idle() -> [u8; 63] {
     data[0] = 0x42;
     data[10..16].copy_from_slice(&[0x00, 0x08, 0x80, 0x00, 0x08, 0x80]);
     data[41] = 1;
+
     data
 }
 
@@ -58,6 +63,7 @@ fn pro_idle() -> [u8; 63] {
     data[..12].copy_from_slice(&[
         0x42, 0x18, 0, 0, 0, 0x00, 0x08, 0x80, 0x00, 0x08, 0x80, 0x30,
     ]);
+
     data
 }
 
@@ -74,6 +80,7 @@ fn powered(level: u8, external: bool, charging: bool) -> Power {
 fn controls(name: &str, common: &[u8], pro: &[u8], mut expected: Report) -> [Case; 2] {
     let common_case = pair(COMMON, name, common, Ok(expected));
     expected.power = powered(6, false, false);
+
     [common_case, pair(PRO, name, pro, Ok(expected))]
 }
 
@@ -107,9 +114,11 @@ pub fn synthetic() -> Vec<Case> {
         let mut p = pro;
         c[common_byte] = common_mask;
         p[pro_byte] = pro_mask;
+
         let name = format!("button-{button:?}");
         let mut expected = Report::default();
         expected.buttons.set(button, true);
+
         cases.extend(controls(&name, &c, &p, expected));
     }
 
@@ -127,11 +136,13 @@ pub fn synthetic() -> Vec<Case> {
         let mut p = pro;
         c[6] = common_bits;
         p[3] = pro_bits;
+
         let name = format!("dpad-{direction:?}");
         let expected = Report {
             dpad: direction,
             ..Report::default()
         };
+
         cases.extend(controls(&name, &c, &p, expected));
     }
 
@@ -165,11 +176,13 @@ pub fn synthetic() -> Vec<Case> {
         let mut p = pro;
         c[10..16].copy_from_slice(&packed);
         p[5..11].copy_from_slice(&packed);
+
         let expected = Report {
             left_stick,
             right_stick,
             ..Report::default()
         };
+
         cases.extend(controls(name, &c, &p, expected));
     }
 
@@ -180,15 +193,18 @@ pub fn synthetic() -> Vec<Case> {
     ] {
         let mut p = pro;
         p[1] = bits;
+
         let expected = Report {
             power,
             ..Report::default()
         };
+
         cases.push(pair(PRO, name, &p, Ok(expected)));
     }
 
     let mut malformed = pro;
     malformed[14] = 41; // Only 40 bytes are available for motion data.
+
     cases.extend([
         pair(
             COMMON,
@@ -210,6 +226,7 @@ pub fn synthetic() -> Vec<Case> {
             Err(Rejection::Malformed),
         ),
     ]);
+
     cases
 }
 

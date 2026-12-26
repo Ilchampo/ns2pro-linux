@@ -3,39 +3,47 @@
 set -euo pipefail
 
 fail() { echo "$*" >&2; exit 1; }
+
 [[ $# == 2 ]] || fail "Usage: $0 running|removed PACKAGE.deb"
 deb=$2
 name=$(dpkg-deb -f "$deb" Package)
 [[ $name == ns2pro-linux ]] || fail "Expected an ns2pro-linux package"
+
 unit=ns2pro-daemon.service
 bus=io.github.Ilchampo.NS2Pro1
 
 case "$1" in
     running)
         (( EUID != 0 )) || fail "Use the desktop account"
+
         version=$(dpkg-deb -f "$deb" Version)
         revision=$(dpkg-deb -f "$deb" X-Source-Revision)
         [[ $(dpkg-query -W -f='${Version}' "$name") == "$version" ]] || fail "Wrong installed version"
         [[ -n $revision ]] || fail "Missing package revision"
         grep -Fxq "Source-Revision: $revision" \
             /usr/share/doc/ns2pro-linux/BUILD-INFO || fail "Wrong installed build"
+
         systemctl --user is-active --quiet "$unit" || fail "Inactive daemon"
         fragment=$(systemctl --user show "$unit" -p FragmentPath --value)
         [[ $fragment == /usr/lib/systemd/user/"$unit" ]] || fail "Unexpected unit path"
+
         pid=$(systemctl --user show "$unit" -p MainPID --value)
         [[ $(pgrep -u "$UID" -x ns2pro-daemon) == "$pid" ]] || fail "Expected one user daemon"
         [[ $(readlink "/proc/$pid/exe") == /usr/bin/ns2pro-daemon ]] || fail "Unexpected or replaced binary"
+
         owner=$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
             org.freedesktop.DBus GetConnectionUnixProcessID s "$bus")
         [[ $owner == "u $pid" ]] || fail "Session bus owner differs from systemd MainPID"
         echo "One packaged daemon owns the session bus name for $version"
         ;;
+
     removed)
         state=$(dpkg-query -W -f='${db:Status-Status}' "$name" 2>/dev/null || true)
         case "$state" in
             ""|not-installed|config-files) ;;
             *) fail "Unexpected package state: $state" ;;
         esac
+
         # Enumerate this exact build, including files excluded by slim images.
         # Shared directories may legitimately remain after package removal.
         files=$(dpkg-deb --fsys-tarfile "$deb" | tar -tf -)
@@ -46,5 +54,6 @@ case "$1" in
         done <<< "$files"
         echo "No package files remain"
         ;;
+
     *) fail "Expected running or removed" ;;
 esac

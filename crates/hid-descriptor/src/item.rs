@@ -199,18 +199,23 @@ impl MainDataFlags {
     pub fn from_bits(bits: u32) -> Self {
         Self(bits)
     }
+
     pub fn bits(self) -> u32 {
         self.0
     }
+
     pub fn is_constant(self) -> bool {
         self.0 & (1 << 0) != 0
     }
+
     pub fn is_variable(self) -> bool {
         self.0 & (1 << 1) != 0
     }
+
     pub fn is_relative(self) -> bool {
         self.0 & (1 << 2) != 0
     }
+
     pub fn is_absolute(self) -> bool {
         !self.is_relative()
     }

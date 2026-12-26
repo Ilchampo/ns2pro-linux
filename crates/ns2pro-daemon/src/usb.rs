@@ -1,5 +1,6 @@
 //! One blocking USB worker. No discovery, HID reads or bulk transfers under
 //! the service lock. A cancelled attempt cannot publish into its replacement.
+
 mod hidraw;
 mod linux;
 
@@ -90,6 +91,7 @@ trait Config {
 
 trait Input {
     type Claim: Config;
+
     fn native(&self) -> Result<bool>;
     fn claim(&self) -> Result<Self::Claim>;
     fn read(&mut self, timeout: Duration, buffer: &mut [u8]) -> Result<usize>;
@@ -104,15 +106,18 @@ fn configure(mut claim: impl Config, current: &impl Fn() -> bool) -> Result<()> 
         (0x03, 0x0a, &[9, 0, 0, 0]), // Pro report
         (0x03, 0x0d, &[1, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]),
     ];
+
     for &(command, sub, data) in commands {
         if !current() {
             return Err(Error::Cancelled);
         }
+
         let mut request = vec![command, 0x91, 0, sub, 0, data.len() as u8, 0, 0];
         request.extend_from_slice(data);
         if claim.write(&request)? != request.len() {
             return Err(Error::Io);
         }
+
         let mut reply = [0; 64];
         let len = claim.reply(&mut reply)?;
         // Byte five can be 0xf8 even on a header-only response.
@@ -120,6 +125,7 @@ fn configure(mut claim: impl Config, current: &impl Fn() -> bool) -> Result<()> 
             return Err(Error::Protocol);
         }
     }
+
     Ok(())
 }
 
@@ -131,10 +137,12 @@ fn next_report(
     let deadline = Instant::now() + timeout;
     // Leave room to distinguish an oversized packet from a valid 64-byte read.
     let mut packet = [0; 65];
+
     loop {
         if !current() {
             return Err(Error::Cancelled);
         }
+
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .ok_or(Error::Timeout)?;
@@ -153,6 +161,7 @@ fn stream(
 ) -> Result<()> {
     // Fail early on access errors before sending any configuration commands.
     input.native()?;
+
     let mut report = match next_report(&mut input, PROBE, &current) {
         Err(Error::Timeout) if current() => {
             configure(input.claim()?, &current)?;
@@ -160,17 +169,21 @@ fn stream(
         }
         other => other?,
     };
+
     // A native gamepad can appear while the first HID read is pending.
     let mut native = input.native()?;
     let mut checked = Instant::now();
+
     loop {
         if !current() {
             return Err(Error::Cancelled);
         }
+
         if checked.elapsed() >= SCAN {
             native = input.native()?;
             checked = Instant::now();
         }
+
         publish(report, native)?;
         report = next_report(&mut input, TIMEOUT, &current)?;
     }
@@ -186,6 +199,7 @@ impl Catalog {
     fn refresh(&mut self, ports: Vec<hidraw::Port>, service: &mut Playback) {
         let mut attached = None;
         self.entries.retain(|(_, port)| ports.contains(port));
+
         for port in ports {
             if !self.entries.iter().any(|(_, p)| *p == port) {
                 self.last_id += 1;
@@ -193,6 +207,7 @@ impl Catalog {
                 attached.get_or_insert(self.last_id);
             }
         }
+
         let devices = self
             .entries
             .iter()
@@ -209,6 +224,7 @@ impl Catalog {
 
 pub fn watch(state: Arc<Mutex<Playback>>) {
     let mut catalog = Catalog::default();
+
     loop {
         let ports = hidraw::discover();
         let request = {
@@ -216,15 +232,18 @@ pub fn watch(state: Arc<Mutex<Playback>>) {
             if service.stopping() {
                 return;
             }
+
             if service.current.source == ns2pro_dbus::Source::Live {
                 catalog.refresh(ports, &mut service);
             }
             service.usb_request()
         };
+
         let Some((id, session)) = request else {
             thread::sleep(SCAN);
             continue;
         };
+
         let result = catalog
             .entries
             .iter()
@@ -232,6 +251,7 @@ pub fn watch(state: Arc<Mutex<Playback>>) {
             .ok_or(Error::Removed)
             .and_then(|(_, port)| linux::Reader::open(port))
             .and_then(|reader| serve(reader, &state, &session));
+
         if let Err(error) = result {
             state.lock().unwrap().usb_failed(&session, error);
         }
