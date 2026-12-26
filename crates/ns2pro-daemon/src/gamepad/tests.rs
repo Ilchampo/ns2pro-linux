@@ -76,6 +76,45 @@ fn each_physical_button_has_one_distinct_linux_key() {
 }
 
 #[test]
+fn both_sticks_use_symmetric_linux_bounds_and_invert_y_after_clamping() {
+    assert_eq!(
+        AXES[..4],
+        [
+            (Axis::ABS_X, 2048),
+            (Axis::ABS_Y, 2048),
+            (Axis::ABS_RX, 2048),
+            (Axis::ABS_RY, 2048),
+        ]
+    );
+    for (left, right, expected) in [
+        ((0, 0), (0, 0), [0, 0, 0, 0]),
+        ((1, -1), (-1, 1), [1, 1, -1, -1]),
+        ((-1757, 700), (391, -428), [-1757, -700, 391, 428]),
+        ((-2048, 2047), (2047, -2048), [-2048, -2047, 2047, 2048]),
+        ((2047, -2048), (-2048, 2047), [2047, 2048, -2048, -2047]),
+        (
+            (i16::MIN, i16::MAX),
+            (i16::MAX, i16::MIN),
+            [-2048, -2047, 2047, 2048],
+        ),
+        (
+            (i16::MAX, i16::MIN),
+            (i16::MIN, i16::MAX),
+            [2047, 2048, -2048, -2047],
+        ),
+    ] {
+        let mut input = Snapshot::default().input;
+        input.left = left;
+        input.right = right;
+        assert_eq!(
+            Frame::from_input(&input).axes[..4],
+            expected,
+            "{left:?} {right:?}"
+        );
+    }
+}
+
+#[test]
 fn hats_include_diagonals_and_sticks_point_down_for_positive_y() {
     let mut input = Snapshot::default().input;
     input.left = (i16::MIN, i16::MAX);

@@ -137,6 +137,12 @@ pub fn synthetic() -> Vec<Case> {
 
     for (name, packed, left_stick, right_stick) in [
         (
+            "near-center",
+            [0x01, 0xf8, 0x7f, 0xff, 0x17, 0x80],
+            Stick { x: 1, y: -1 },
+            Stick { x: -1, y: 1 },
+        ),
+        (
             "asymmetric",
             [0x23, 0xc1, 0xab, 0x87, 0x49, 0x65],
             Stick { x: -1757, y: 700 },

@@ -21,7 +21,7 @@ layout by UUID and starts directly with the counter. For example,
 
 | Cases | Expected result |
 | --- | --- |
-| `05` common and `09` Pro | Idle, each of the 17 buttons, all eight D-pad directions, both stick extremes and an asymmetric position |
+| `05` common and `09` Pro | Idle, each of the 17 buttons, all eight D-pad directions, one count either side of stick center, both extremes and an asymmetric position |
 | `05` power | Zero voltage and no usable charge reading represent missing telemetry in these fixtures. All three power fields are unknown. |
 | `09` power | Default 6/9 on battery, empty 0/9, charging 3/9 or full 9/9 on external power |
 | `short-stick` | Reject either layout cut off inside the right stick |

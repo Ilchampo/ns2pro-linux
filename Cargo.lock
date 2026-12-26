@@ -1078,6 +1078,7 @@ name = "ns2pro-ui"
 version = "0.1.0"
 dependencies = [
  "gtk4",
+ "ns2pro-core",
  "ns2pro-dbus",
  "zbus",
 ]
