@@ -1,15 +1,15 @@
 <h1 align="center">
-  <img src="packaging/io.github.Ilchampo.NS2Pro.svg" alt="" width="48" align="absmiddle">
+  <img src="packaging/io.github.Ilchampo.NS2Pro.svg" alt="" width="56" align="absmiddle">
   NS2Pro Linux
 </h1>
 
 <p align="center">
-  Manage your <strong>Nintendo Switch 2 Pro Controller</strong>, check its battery and test its controls.<br>
-  <strong>Debian 13 (amd64) preview</strong> · USB and Bluetooth demos are ready. Hardware testing is pending.
+  Your <strong>Nintendo Switch 2 Pro Controller</strong> on Linux.<br>
+  Connect over USB or Bluetooth, check the battery level and test every button and stick.
 </p>
 
 <p align="center">
-  <a href="packaging/README.md#install-and-try-the-demo"><strong>Install</strong></a> ·
+  <a href="packaging/README.md#install-and-try-the-demo"><strong>Install preview</strong></a> ·
   <a href="#try-the-demo">Try the demo</a> ·
   <a href="#troubleshooting">Get help</a> ·
   <a href="#build-and-test-on-debian-13">Build</a>
@@ -18,8 +18,10 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/input-tester-dark.png">
-    <img src="docs/images/input-tester.png" width="570" alt="Input tester during a simulated Bluetooth session. A is held, the left stick points right and the battery reads 5/9.">
+    <img src="docs/images/input-tester.png" width="660" alt="Input tester during a simulated Bluetooth session. A is held, the left stick points right and the battery reads 5/9.">
   </picture>
+  <br>
+  <strong>Debian 13 (amd64) preview</strong> · Simulated input shown. Physical controller testing is pending.
 </p>
 
 ## Try the demo
@@ -28,17 +30,17 @@ Both demos run without a controller, Bluetooth adapter or Rust toolchain.
 
 1. [Download, verify and install the preview](packaging/README.md#install-and-try-the-demo).
    Look for **debian-13-amd64-preview** in a successful GitHub Actions run on `main`.
-2. Open **NS2Pro Linux** from the applications menu and choose **Input tester**.
-3. Under **Demo**, choose **USB replay** or **Bluetooth replay**. Look for
-   **SIMULATED** above the battery reading.
+2. Open **NS2Pro Linux** from the applications menu.
+3. Choose **USB replay** or **Bluetooth replay** under **Demo**. The app
+   opens **Input tester** and marks the connection **SIMULATED**.
 
 Watch **A** light up, the left stick move right to **X 1024** and the battery
 drop from **6/9** to **5/9**. When the simulated controller disconnects, the
 stick centers, A releases and the battery reading clears.
 
-The packaged demo sends no input to games. **Stop replay** returns to live
-mode. If a replay button is disabled, stop scanning or disconnect the active
-controller first.
+The packaged demo sends no input to games. **Stop replay** stays within reach
+on either tab and returns you to live mode. If a replay button is disabled,
+the hint beside **Demo** explains what to do first.
 
 ## Connect a controller
 
@@ -48,6 +50,22 @@ still need testing with the official controller.
 The app handles **one controller at a time**. Stop any replay and open
 **Connections**. Run the app as your regular desktop user. You can close the
 window and reopen it while the background service keeps running.
+
+<details>
+<summary>See the Connections screen with no controller attached</summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/connections-dark.png">
+    <img src="docs/images/connections.png" width="620" alt="Connections with no USB controller or Bluetooth service available. Each row suggests a next step. Both demos are available.">
+  </picture>
+</p>
+
+**Scan Bluetooth** becomes available when the service can use a Bluetooth
+adapter. The two replay buttons work even when both live connections are
+unavailable.
+
+</details>
 
 ### USB
 
@@ -87,7 +105,7 @@ wireless connection again. **Disconnect** cancels that return.
 | Buttons | The layout follows the physical Nintendo labels. **Last press** catches short taps. **L click** and **R click** are stick presses. |
 | D-pad | Two arrows light up for a diagonal. |
 | Sticks | The center is X 0, Y 0. Positive X points right and positive Y points up. |
-| Battery | The app shows the controller’s own scale. Power source and charging are separate, so a full battery can show **External power** and **Not charging** together. |
+| Battery | The meter appears only when the controller reports a valid level. The number uses the controller’s own scale. A full battery can show **External power** and **Not charging** together. |
 
 For a read-only view in the terminal, see the [power monitor](crates/ns2pro-dbus/README.md#power-monitor).
 
@@ -98,8 +116,11 @@ For a read-only view in the terminal, see the [power monitor](crates/ns2pro-dbus
 | --- | --- |
 | <kbd>Alt</kbd> + <kbd>I</kbd> / <kbd>Alt</kbd> + <kbd>N</kbd> | Open Input tester / Connections |
 | <kbd>Alt</kbd> + <kbd>U</kbd> / <kbd>Alt</kbd> + <kbd>B</kbd> | Start USB replay / Bluetooth replay |
+| <kbd>Alt</kbd> + <kbd>T</kbd> | Stop the replay |
+| <kbd>Alt</kbd> + <kbd>S</kbd> | Start or stop a Bluetooth scan |
 | <kbd>Tab</kbd> / <kbd>Shift</kbd> + <kbd>Tab</kbd> | Move forward / backward between controls |
 | Arrow keys, then <kbd>Space</kbd> or <kbd>Enter</kbd> | Select a controller and activate a control |
+| <kbd>Ctrl</kbd> + <kbd>Q</kbd> | Close the window and leave the service running |
 
 Hold <kbd>Alt</kbd> to reveal shortcuts in the window.
 

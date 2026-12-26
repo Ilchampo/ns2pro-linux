@@ -3,7 +3,7 @@ use std::cell::Cell;
 use gtk::{Box, Label, Orientation::*, prelude::*};
 use ns2pro_dbus::{Availability, BluetoothIssue, Snapshot, Transport, UsbIssue};
 
-use super::{label, row};
+use super::{label, row, symbol};
 use crate::model::{self, Action, Controls, transport_name};
 
 struct Guide {
@@ -14,11 +14,12 @@ struct Guide {
 impl Guide {
     fn new(parent: &Box, icon: &str) -> Self {
         let row = row();
-        let image = gtk::Image::from_icon_name(icon);
-        image.set_pixel_size(24);
+        let image = symbol(icon);
         row.append(&image);
+        row.set_vexpand(true);
 
         let words = Box::new(Vertical, 3);
+        words.set_valign(gtk::Align::Center);
         let title = label("", "heading");
         let detail = label("", "subtle");
         words.append(&title);
@@ -80,11 +81,24 @@ impl Guidance {
         controls: &Controls,
         bluetooth_hint: Option<&str>,
     ) {
-        self.render_usb(state, online);
-        self.render_bluetooth(state, online, controls, bluetooth_hint);
+        // A replay or missing daemon tells us nothing about the physical adapters.
+        if controls.replaying || !online {
+            self.usb.title.set_text("USB");
+            self.usb
+                .detail
+                .set_text("Use a USB-C data cable for a wired connection.");
+            self.bluetooth.title.set_text("Bluetooth");
+            self.bluetooth
+                .detail
+                .set_text("Turn on Bluetooth and hold sync until the controller lights flash.");
+            return;
+        }
+
+        self.render_usb(state);
+        self.render_bluetooth(state, controls, bluetooth_hint);
     }
 
-    fn render_usb(&self, state: &Snapshot, online: bool) {
+    fn render_usb(&self, state: &Snapshot) {
         self.usb.show(Transport::Usb, state.usb);
 
         if state.usb == Availability::Unavailable
@@ -104,7 +118,7 @@ impl Guidance {
                 });
         }
 
-        if let Some(issue) = self.usb_issue.get().filter(|_| online) {
+        if let Some(issue) = self.usb_issue.get() {
             self.usb.detail.set_text(model::usb_recovery(issue));
         }
     }
@@ -112,7 +126,6 @@ impl Guidance {
     fn render_bluetooth(
         &self,
         state: &Snapshot,
-        online: bool,
         controls: &Controls,
         bluetooth_hint: Option<&str>,
     ) {
@@ -130,8 +143,6 @@ impl Guidance {
             }
         } else if let Some(hint) = bluetooth_hint {
             hint
-        } else if !online {
-            return;
         } else if let Some(issue) = self.bluetooth_issue.get() {
             model::bluetooth_recovery(issue)
         } else {

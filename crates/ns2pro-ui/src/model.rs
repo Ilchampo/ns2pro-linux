@@ -188,9 +188,9 @@ pub fn connection(state: &Snapshot) -> Connection {
     }
 }
 
-pub fn battery(state: &Snapshot) -> (String, f64) {
+pub fn battery(state: &Snapshot) -> (String, Option<f64>) {
     if !state.active.as_ref().is_some_and(|a| a.connected) {
-        return ("Battery unavailable".into(), 0.0);
+        return ("Battery unavailable".into(), None);
     }
 
     let input = &state.input;
@@ -209,10 +209,10 @@ pub fn battery(state: &Snapshot) -> (String, f64) {
     let (level, fraction) = match input.battery_level() {
         Ok(Some(level)) => (
             level.to_string(),
-            f64::from(level.remaining()) / f64::from(level.capacity()),
+            Some(f64::from(level.remaining()) / f64::from(level.capacity())),
         ),
-        Ok(None) => ("unknown".into(), 0.0),
-        Err(_) => ("invalid".into(), 0.0),
+        Ok(None) => ("unknown".into(), None),
+        Err(_) => ("invalid".into(), None),
     };
 
     (
@@ -283,9 +283,7 @@ pub fn bluetooth_recovery(issue: ns2pro_dbus::BluetoothIssue) -> &'static str {
     match issue {
         Missing => "Connect a Bluetooth LE adapter and wait for it to appear.",
         Disabled => "Turn on Bluetooth in your desktop settings, then scan again.",
-        Unavailable => {
-            "Cannot reach BlueZ or scan. Check bluetooth.service and the system bus, then retry."
-        }
+        Unavailable => "Turn on Bluetooth and check that bluetooth.service is running.",
         Denied => {
             "Bluetooth access denied. Check BlueZ system bus permissions for your desktop account and retry."
         }

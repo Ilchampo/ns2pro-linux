@@ -1,52 +1,215 @@
-.summary {
-    background: linear-gradient(112deg, #121e38, #1c3454 58%, #17606a);
-    color: #fff;
-    padding: 18px 20px;
-    border-radius: 16px;
+/* Blend with GTK's palette so changing the desktop theme also updates open windows. */
+@define-color canvas mix(shade(@theme_base_color, 0.978), #658ace, 0.052);
+@define-color panel mix(@theme_base_color, white, 0.057);
+@define-color ink mix(@theme_fg_color, #182448, 0.05);
+@define-color secondary mix(@ink, @theme_base_color, 0.20);
+@define-color line alpha(@ink, 0.11);
+@define-color blue #1262df;
+@define-color accent_text mix(@ink, #1976ff, 0.41);
+
+window.ns2pro,
+.ns2pro headerbar {
+    background: @canvas;
+    color: @ink;
 }
 
-.summary .status { font-weight: 800; font-size: 1.85em; }
-.summary .source { color: #87f0e2; font-weight: bold; }
-.summary .simulated { color: #ffdc87; font-weight: bold; }
-.summary .battery { color: #e1eaf6; }
+.ns2pro headerbar {
+    box-shadow: none;
+    border-bottom: 1px solid @line;
+    padding: 6px 10px;
+}
 
-.summary progressbar trough { background: alpha(white, 0.2); border: 0; }
-.summary progressbar progress { background: #65e6c8; border: 0; }
-.summary progressbar trough, .summary progressbar progress { min-height: 7px; min-width: 0; margin: 0; border-radius: 6px; }
+.brand {
+    font-weight: 750;
+    font-size: 1.09em;
+    letter-spacing: -0.4px;
+}
 
-.section-title { font-weight: bold; font-size: 1.22em; }
+.tabs {
+    background: alpha(@ink, 0.08);
+    border-radius: 12px;
+    padding: 3px;
+}
 
-.group {
+.ns2pro .tabs button {
+    margin: 0;
+    padding: 5px 16px;
+    min-height: 23px;
+    background: transparent;
+    border: none;
+    border-radius: 9px;
+    box-shadow: none;
+    text-shadow: none;
+    color: @secondary;
+    font-size: 0.92em;
+    font-weight: 600;
+}
+
+.ns2pro .tabs button:hover {
+    background: alpha(@theme_base_color, 0.45);
+}
+
+.ns2pro .tabs button:checked {
+    color: @ink;
     background: @theme_base_color;
-    border: 1px solid alpha(@theme_fg_color, 0.14);
+    box-shadow: 0 1px 4px alpha(black, 0.14);
+}
+
+.content { padding-top: 20px; }
+.controller { min-width: 236px; min-height: 158px; }
+
+.summary, .group {
+    border: 1px solid alpha(@ink, 0.08);
+    border-radius: 20px;
+    box-shadow: 0 2px 5px alpha(#0d1830, 0.05);
+}
+
+.summary {
+    background: linear-gradient(112deg, @theme_base_color, mix(@theme_base_color, #679eff, 0.14) 54%, mix(@theme_base_color, #7769ff, 0.24));
+    padding: 8px 20px 8px 26px;
+}
+
+.summary .status {
+    font-size: 2.05em;
+    font-weight: 750;
+    letter-spacing: -0.9px;
+}
+
+.summary .source {
+    color: @accent_text;
+    font-size: 0.92em;
+    font-weight: bold;
+}
+
+.summary .simulated {
+    padding: 4px 10px;
+    background: #ffe6ae;
+    color: #784600;
+    border-radius: 20px;
+    font-size: 0.81em;
+}
+
+.summary .battery {
+    color: @secondary;
+    font-size: 0.93em;
+}
+
+.compact { padding-top: 12px; }
+.compact .summary { padding: 5px 20px; }
+.compact .controller { min-width: 158px; min-height: 96px; }
+.compact .status { font-size: 1.55em; }
+.compact .tester { padding: 12px 20px; }
+
+.summary progressbar trough,
+.summary progressbar progress {
+    min-height: 6px;
+    min-width: 0;
+    margin: 0;
+    border: none;
+    border-radius: 6px;
+}
+
+.summary progressbar trough { background: @line; }
+.summary progressbar progress { background: linear-gradient(90deg, #099677, #0ac7a1); }
+
+.section-title {
+    font-size: 1.26em;
+    font-weight: 700;
+    letter-spacing: -0.4px;
+    margin-left: 4px;
+}
+
+.group { background: @panel; }
+.group separator { background: @line; }
+.group .heading { font-weight: 650; }
+.row { padding: 15px 20px; }
+
+.symbol {
+    background: alpha(#438efa, 0.14);
+    color: @accent_text;
+    padding: 10px;
     border-radius: 12px;
 }
 
-.row { padding: 14px 16px; }
-.row image { color: @theme_selected_bg_color; }
+.symbol.demo {
+    background: alpha(#8875ff, 0.15);
+    color: mix(@ink, #8860ff, 0.52);
+}
 
-.subtle { opacity: 0.82; }
-.notice { background: alpha(@theme_selected_bg_color, 0.12); border-radius: 10px; padding: 12px; }
+.empty, .subtle { color: @secondary; }
+.subtle { font-size: 0.94em; }
 
-button { padding: 7px 14px; }
+.notice {
+    background: alpha(#ed9d20, 0.15);
+    border: 1px solid alpha(#ed9d20, 0.42);
+    border-radius: 12px;
+    padding: 12px 16px;
+}
 
-.tester { padding: 14px; }
-.tester .axes { font-family: monospace; font-size: 0.9em; }
+.ns2pro .group button, .ns2pro button.suggested-action {
+    padding: 6px 14px;
+    border-radius: 11px;
+    font-size: 0.94em;
+    font-weight: 600;
+    text-shadow: none;
+}
+
+.ns2pro .group button:not(.destructive-action):not(.suggested-action) {
+    background: alpha(@ink, 0.065);
+    box-shadow: none;
+    border: 1px solid alpha(@ink, 0.03);
+}
+
+.ns2pro .group button:not(.destructive-action):not(.suggested-action):hover {
+    background: alpha(@ink, 0.12);
+}
+
+.ns2pro .group button:not(.destructive-action):not(.suggested-action):active {
+    background: alpha(@ink, 0.18);
+}
+
+.ns2pro button.suggested-action:not(:disabled) {
+    color: white;
+    background: @blue;
+    border-color: transparent;
+    box-shadow: 0 2px 4px alpha(@blue, 0.16);
+}
+
+.ns2pro button.suggested-action:hover { background: #2171f2; }
+.ns2pro button.suggested-action:active { background: #084eae; }
+
+.tester { padding: 18px 20px 14px; }
+.tester .heading { font-size: 0.95em; }
+.tester .axes, .tester .readout { color: @secondary; font-size: 0.9em; }
+.tester .axes { font-feature-settings: "tnum"; }
+.tester .readout.pressed { color: @accent_text; font-weight: bold; }
+.tester .last { font-weight: 600; color: @secondary; }
 
 .tester .cap {
     min-width: 32px;
     min-height: 32px;
-    background: alpha(@theme_fg_color, 0.065);
-    border: 1px solid alpha(@theme_fg_color, 0.18);
-    border-radius: 8px;
-    font-weight: bold;
+    background: linear-gradient(@canvas, mix(@canvas, @ink, 0.042));
+    border: 1px solid @line;
+    border-radius: 10px;
+    box-shadow: 0 2px 0 alpha(@ink, 0.12);
+    font-weight: 600;
+    font-size: 0.92em;
 }
 
+.tester grid .cap { font-size: 1.04em; }
 .tester .face { border-radius: 50%; }
 
-.tester .pressed {
-    background: #006d65;
+.tester .cap.pressed {
+    background: @blue;
     color: white;
-    border-color: #25d2b8;
-    box-shadow: inset 0 0 0 2px #25d2b8;
+    border-color: #084eae;
+    box-shadow: 0 0 0 3px alpha(#438efa, 0.22), 0 2px 8px alpha(@blue, 0.25);
+}
+
+.ns2pro button.suggested-action:disabled {
+    background: alpha(@ink, 0.055);
+    color: alpha(@ink, 0.53);
+    border-color: transparent;
+    box-shadow: none;
+    text-shadow: none;
 }

@@ -1,18 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256">
+  <title>NS2Pro Linux</title>
   <defs>
-    <linearGradient id="shell" x2="0" y2="1">
-      <stop stop-color="#475674"/>
-      <stop offset="1" stop-color="#1a2239"/>
+    <linearGradient id="tile" x1=".24" x2=".68" y2="1">
+      <stop stop-color="#6ccaff"/>
+      <stop offset=".38" stop-color="#2585ff"/>
+      <stop offset=".76" stop-color="#2555f4"/>
+      <stop offset="1" stop-color="#4931cf"/>
     </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#dcfaff" stop-opacity=".9"/>
+      <stop offset=".48" stop-color="#76ceff" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#0a17ad" stop-opacity=".6"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1=".4" x2=".65" y2="1">
+      <stop stop-color="white"/>
+      <stop offset=".6" stop-color="#f4faff"/>
+      <stop offset="1" stop-color="#bbd9ff"/>
+    </linearGradient>
+    <path id="outline" d="M128 12C185 12 209 12 228 32C244 49 244 71 244 128S244 209 224 228C207 244 185 244 128 244S47 244 28 224C12 207 12 185 12 128S12 47 32 28C49 12 71 12 128 12Z"/>
+    <path id="pad" d="M91 70C109 70 112 75 128 75S147 70 165 70C189 70 198 94 204 120C212 155 213 180 196 184C181 188 169 171 155 156H101C87 171 75 188 60 184C43 180 44 155 52 120C58 94 67 70 91 70Z"/>
   </defs>
-  <path fill="url(#shell)" stroke="#11192d" stroke-width="4"
-    d="M38 29Q64 33 90 29Q109 27 115 58C128 111 110 116 84 87H44C18 116 0 111 13 58Q19 27 38 29Z"/>
-  <path stroke="#61e7d1" stroke-linecap="round" stroke-width="8" d="M25 56h22M36 45v22"/>
-  <g fill="#ff947f">
-    <circle cx="92" cy="44" r="5"/>
-    <circle cx="80" cy="56" r="5"/>
-    <circle cx="104" cy="56" r="5"/>
-    <circle cx="92" cy="68" r="5"/>
+
+  <use xlink:href="#outline" y="3" fill="#161e76" opacity=".22"/>
+  <use xlink:href="#outline" fill="url(#tile)" stroke="url(#rim)" stroke-width="3"/>
+  <path d="M19 123C19 42 24 19 99 19H157C221 19 232 34 236 75C182 42 60 66 19 123Z" fill="white" opacity=".1"/>
+
+  <use xlink:href="#pad" y="13" fill="#0d1674" opacity=".25"/>
+  <use xlink:href="#pad" y="8" fill="#1c3ab6" opacity=".7"/>
+  <use xlink:href="#pad" y="5" fill="#85b1fb"/>
+  <use xlink:href="#pad" fill="url(#porcelain)" stroke="white" stroke-width="2"/>
+  <path d="M70 114H104M87 97V131" fill="none" stroke="#17338c" stroke-width="13" stroke-linecap="round"/>
+  <g fill="#17338c">
+    <circle cx="168" cy="96" r="8"/>
+    <circle cx="150" cy="114" r="8"/>
+    <circle cx="168" cy="132" r="8"/>
   </g>
-  <path stroke="#fff" stroke-linecap="round" stroke-width="4" d="M59 76h10"/>
+  <circle cx="186" cy="114" r="8" fill="#2379ff"/>
+  <rect x="118" y="135" width="20" height="6" rx="3" fill="#259aff"/>
 </svg>

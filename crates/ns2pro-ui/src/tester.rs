@@ -71,6 +71,8 @@ fn column(parent: &Box, name: &str) -> Box {
 
 fn diamond(parent: &Box, keys: &[Label; 4]) {
     let grid = Grid::builder()
+        .column_spacing(3)
+        .row_spacing(3)
         .column_homogeneous(true)
         .row_homogeneous(true)
         .halign(Align::Center)
@@ -91,6 +93,34 @@ fn position((x, y): (i16, i16)) -> (f64, f64) {
     (axis(x), -axis(y))
 }
 
+fn draw_dial(cr: &cairo::Context, radius: f64) -> Result<(), cairo::Error> {
+    let well = cairo::RadialGradient::new(0.0, 0.0, 0.0, 0.0, 0.0, radius);
+    well.add_color_stop_rgb(0.0, 0.18, 0.26, 0.39);
+    well.add_color_stop_rgb(1.0, 0.07, 0.11, 0.20);
+    cr.set_source(&well)?;
+    cr.arc(0.0, 0.0, radius, 0.0, TAU);
+    cr.fill()?;
+
+    cr.set_source_rgba(0.65, 0.79, 1.0, 0.35);
+    cr.set_line_width(1.0);
+    cr.arc(0.0, 0.0, radius * 0.5, 0.0, TAU);
+    cr.move_to(-radius, 0.0);
+    cr.line_to(radius, 0.0);
+    cr.move_to(0.0, -radius);
+    cr.line_to(0.0, radius);
+    cr.stroke()?;
+
+    cr.set_source_rgba(0.75, 0.85, 1.0, 0.65);
+    for tick in 0..32 {
+        let (sin, cos) = (f64::from(tick) * TAU / 32.0).sin_cos();
+        let outer = radius - 3.0;
+        let inner = outer - if tick % 4 == 0 { 5.0 } else { 2.0 };
+        cr.move_to(inner * cos, inner * sin);
+        cr.line_to(outer * cos, outer * sin);
+    }
+    cr.stroke()
+}
+
 fn draw_stick(
     cr: &cairo::Context,
     width: i32,
@@ -103,31 +133,20 @@ fn draw_stick(
     }
 
     cr.translate(f64::from(width) / 2.0, f64::from(height) / 2.0);
-    cr.arc(0.0, 0.0, radius, 0.0, TAU);
-    cr.set_source_rgb(0.10, 0.18, 0.28);
-    cr.fill()?;
-
-    cr.set_source_rgba(0.7, 0.85, 1.0, 0.35);
-    cr.set_line_width(1.0);
-    cr.arc(0.0, 0.0, radius * 0.5, 0.0, TAU);
-    cr.move_to(-radius, 0.0);
-    cr.line_to(radius, 0.0);
-    cr.move_to(0.0, -radius);
-    cr.line_to(0.0, radius);
-    cr.stroke()?;
+    draw_dial(cr, radius)?;
 
     let (x, y) = position(axes);
     let (x, y) = (x * radius, y * radius);
     cr.move_to(0.0, 0.0);
     cr.line_to(x, y);
-    cr.set_source_rgb(0.36, 0.91, 0.81);
+    cr.set_source_rgb(0.32, 0.84, 1.0);
     cr.set_line_width(3.0);
     cr.stroke()?;
 
-    cr.arc(x, y, 6.0, 0.0, TAU);
+    cr.arc(x, y, 7.0, 0.0, TAU);
     cr.fill_preserve()?;
-    cr.set_source_rgb(0.03, 0.39, 0.37);
-    cr.set_line_width(1.5);
+    cr.set_source_rgb(0.10, 0.36, 0.92);
+    cr.set_line_width(2.0);
     cr.stroke()
 }
 
@@ -158,7 +177,7 @@ impl Stick {
         let column = column(parent, name);
         let plot = DrawingArea::builder()
             .content_width(104)
-            .content_height(104)
+            .content_height(114)
             .vexpand(true)
             .build();
         let axes = Rc::new(Cell::new((0, 0)));
@@ -196,7 +215,7 @@ impl Tester {
     pub fn new() -> Self {
         use Button::*;
 
-        let panel = Box::new(Vertical, 10);
+        let panel = Box::new(Vertical, 12);
         panel.add_css_class("group");
         panel.add_css_class("tester");
         let top = Box::new(Horizontal, 4);
@@ -208,6 +227,7 @@ impl Tester {
         let arrows = ["↑", "→", "↓", "←"].map(cap);
         diamond(&pad, &arrows);
         let direction = Label::new(Some("Neutral"));
+        direction.add_css_class("readout");
         pad.append(&direction);
         let right = Stick::new(&top, "Right stick");
 
@@ -219,6 +239,7 @@ impl Tester {
         }
         diamond(&face, &keys);
         let held = Label::new(Some("Released"));
+        held.add_css_class("readout");
         face.append(&held);
 
         let mut buttons: Vec<_> = layout.into_iter().zip(keys).collect();
@@ -238,6 +259,7 @@ impl Tester {
 
         panel.append(&gtk::Separator::new(Horizontal));
         let last = Label::new(Some("Last press  —"));
+        last.add_css_class("last");
         last.set_wrap(true);
         panel.append(&last);
 
@@ -289,10 +311,12 @@ impl Tester {
         } else {
             face.join(" + ")
         });
+        highlight(&self.held, !face.is_empty());
 
         let pad = input.map_or(DPad::Neutral, |i| i.dpad);
         let (name, arrows) = direction(pad);
         self.direction.set_text(name);
+        highlight(&self.direction, pad != DPad::Neutral);
         for (key, down) in self.arrows.iter().zip(arrows) {
             highlight(key, down);
         }

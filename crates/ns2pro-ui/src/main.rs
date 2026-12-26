@@ -33,7 +33,7 @@ fn main() -> glib::ExitCode {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
             .title("NS2Pro Linux")
-            .default_width(610)
+            .default_width(760)
             .build();
 
         let manager = Manager::new(&window);
@@ -134,7 +134,9 @@ impl Manager {
         self.view
             .actions
             .render(&state, online, &controls, pending, confirming);
-        self.view.replay.render(&controls, pending, confirming);
+        self.view
+            .replay
+            .render(&controls, online, pending, confirming);
 
         let message = if confirming {
             Some("Forget this controller in NS2Pro? Bluetooth pairings will stay unchanged.")
@@ -351,7 +353,12 @@ impl Manager {
 
                 manager.pending.set(false);
                 manager.error.set(match result {
-                    Ok(Ok(())) => None,
+                    Ok(Ok(())) => {
+                        if matches!(action, Action::Replay(_)) {
+                            manager.view.pages.set_visible_child_name("tester");
+                        }
+                        None
+                    }
                     Ok(Err(error)) => Some(model::error_message(action, error)),
                     Err(_) => Some("The service did not respond. Check the connection."),
                 });
