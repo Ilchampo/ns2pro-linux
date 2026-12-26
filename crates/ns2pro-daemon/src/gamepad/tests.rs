@@ -4,6 +4,25 @@ use std::sync::{Arc, Mutex};
 
 type Log = Arc<Mutex<Vec<Vec<InputEvent>>>>;
 
+impl Gamepad {
+    fn install_writer(&mut self, write: Writer) {
+        assert!(self.pad.is_none());
+        self.pad = Some(Pad::new(write));
+    }
+
+    pub(crate) fn record_writes(&mut self) -> Log {
+        let log = Log::default();
+        self.install_writer(record(&log).unwrap());
+        log
+    }
+
+    pub(crate) fn fail_writes(&mut self, kind: io::ErrorKind) {
+        self.install_writer(Box::new(move |_| {
+            Err(io::Error::new(kind, "private diagnostic"))
+        }));
+    }
+}
+
 fn record(log: &Log) -> io::Result<Writer> {
     let log = log.clone();
     Ok(Box::new(move |events| {
@@ -193,6 +212,27 @@ fn drop_releases_even_if_shutdown_was_interrupted() {
 }
 
 #[test]
+fn failed_output_creation_allows_a_later_native_fallback() {
+    let mut output = Gamepad::new(Mode::Live);
+    let state = held();
+    let missing = || {
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "private device path",
+        ))
+    };
+    assert_eq!(
+        output.update_with(&state, Some(false), missing),
+        Err(OutputError::Missing)
+    );
+    let log = Log::default();
+    output
+        .update_with(&state, Some(false), || record(&log))
+        .unwrap();
+    assert_eq!(log.lock().unwrap().len(), 1);
+}
+
+#[test]
 fn partial_write_attempts_full_reset_and_closes_even_if_reset_fails() {
     let mut output = Gamepad::new(Mode::Live);
     let log = Log::default();
@@ -205,7 +245,7 @@ fn partial_write_attempts_full_reset_and_closes_even_if_reset_fails() {
             }))
         })
         .unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    assert_eq!(error, OutputError::Failed);
     assert_eq!(Arc::strong_count(&log), 1);
     let frames = log.lock().unwrap();
     assert_eq!(frames.len(), 2);

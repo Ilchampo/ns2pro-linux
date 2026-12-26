@@ -1,7 +1,7 @@
 //! One cancellable GATT connection. All operations run outside the service
 //! lock. The core session fences a late notification after disconnect.
 use super::{Address, Candidate, Issue};
-use crate::playback::Playback;
+use crate::{gamepad::OutputError, playback::Playback};
 use futures_lite::{Stream, StreamExt};
 use ns2pro_core::{Event, Report, Session};
 use ns2pro_dbus::ServiceError;
@@ -35,6 +35,16 @@ pub(super) enum Fault {
 // out of the journal and the session bus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Failure(Issue, Fault);
+
+impl From<OutputError> for Failure {
+    fn from(error: OutputError) -> Self {
+        match error {
+            OutputError::Denied => Self(Issue::OutputDenied, Fault::Denied),
+            OutputError::Missing => Self(Issue::OutputMissing, Fault::Missing),
+            OutputError::Failed => Self(Issue::Output, Fault::Failed),
+        }
+    }
+}
 
 pub(super) type Lost = Pin<Box<dyn Future<Output = ()>>>;
 pub(super) type Notifications = Pin<Box<dyn Stream<Item = Vec<u8>>>>;
@@ -147,12 +157,8 @@ impl Playback {
             self.current
                 .update_controller(&self.controller, Some(attempt.id));
         }
-        if let Err(err) = self.gamepad.update(&self.current, Some(native)) {
-            let failure = match err.kind() {
-                std::io::ErrorKind::PermissionDenied => Failure(Issue::OutputDenied, Fault::Denied),
-                std::io::ErrorKind::NotFound => Failure(Issue::OutputMissing, Fault::Missing),
-                _ => Failure(Issue::Output, Fault::Failed),
-            };
+        if let Err(error) = self.gamepad.update(&self.current, Some(native)) {
+            let failure = Failure::from(error);
             self.end_bluetooth(attempt, Some(failure));
             return Err(failure);
         }

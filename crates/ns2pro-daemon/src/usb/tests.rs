@@ -327,6 +327,55 @@ fn service() -> (Playback, async_channel::Receiver<Snapshot>) {
 }
 
 #[test]
+fn output_failure_retires_usb_even_when_only_native_availability_changed() {
+    use io::ErrorKind;
+
+    let report = ns2pro_protocol::decode_usb(&held().usb).unwrap();
+    for (kind, error, issue, availability) in [
+        (
+            ErrorKind::PermissionDenied,
+            Error::OutputDenied,
+            UsbIssue::OutputDenied,
+            Availability::PermissionDenied,
+        ),
+        (
+            ErrorKind::NotFound,
+            Error::OutputMissing,
+            UsbIssue::OutputMissing,
+            Availability::Unavailable,
+        ),
+        (
+            ErrorKind::BrokenPipe,
+            Error::Output,
+            UsbIssue::Output,
+            Availability::Unavailable,
+        ),
+    ] {
+        let (mut s, changes) = service();
+        Catalog::default().refresh(vec![port("first")], &mut s);
+        let (id, session) = s.usb_request().unwrap();
+        s.usb_report(&session, report, true).unwrap();
+        assert_eq!(s.current.usb, Availability::Ready);
+        assert!(s.current.input.pressed.contains(&Button::A));
+        while changes.try_recv().is_ok() {}
+
+        s.gamepad.fail_writes(kind);
+        assert_eq!(s.usb_report(&session, report, false), Err(error));
+        assert_eq!(s.usb_issue, Some(issue));
+        let idle = changes.try_recv().unwrap();
+        assert_eq!(idle.usb, availability);
+        assert!(idle.active.is_none());
+        assert_eq!(idle.input, Snapshot::default().input);
+        assert!(s.usb_request().is_none());
+
+        s.connect(id).unwrap();
+        assert_eq!(s.usb_report(&session, report, false), Err(Error::Cancelled));
+        assert!(s.usb_issue.is_none());
+        assert_eq!(s.current.input, Snapshot::default().input);
+    }
+}
+
+#[test]
 fn cold_start_native_stream_timeout_and_replug_invalidate_old_handles() {
     let (mut service, changes) = service();
     let mut catalog = Catalog::default();
