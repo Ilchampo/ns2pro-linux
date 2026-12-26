@@ -1,21 +1,26 @@
 mod bluetooth;
+mod cli;
 mod diagnostics;
 mod gamepad;
 mod playback;
 mod usb;
+mod workers;
 
 use std::{
     process::ExitCode,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+use async_channel::Receiver;
 use async_io::Timer;
 use async_signal::{Signal, Signals};
+use cli::{Command, Mode};
 use futures_lite::{StreamExt, future};
 use ns2pro_dbus::{PATH, SERVICE, ServiceError, Snapshot, Transport};
 use playback::Playback;
-use zbus::{connection::Builder, fdo::DBusProxy, object_server::SignalEmitter};
+use workers::Workers;
+use zbus::{Connection, connection::Builder, fdo::DBusProxy, object_server::SignalEmitter};
 
 struct Service(Arc<Mutex<Playback>>);
 
@@ -74,21 +79,18 @@ impl Service {
 }
 
 fn main() -> ExitCode {
-    let mut args = std::env::args_os().skip(1);
-    let (live, replay_uinput) = match args.next() {
-        None => (true, false),
-        Some(arg) if arg == "--diagnostics" && args.next().is_none() => {
+    let mode = match Command::parse(std::env::args_os().skip(1)) {
+        Ok(Command::Run(mode)) => mode,
+        Ok(Command::Diagnostics) => {
             diagnostics::print();
             return ExitCode::SUCCESS;
         }
-        Some(arg) if arg == "--replay-only" && args.next().is_none() => (false, false),
-        Some(arg) if arg == "--replay-uinput" && args.next().is_none() => (false, true),
-        _ => {
-            eprintln!("Usage: ns2pro-daemon [--replay-only | --replay-uinput | --diagnostics]");
+        Err(usage) => {
+            eprintln!("{usage}");
             return ExitCode::FAILURE;
         }
     };
-    match async_io::block_on(run(live, replay_uinput)) {
+    match async_io::block_on(run(mode)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             // Never log bus addresses, method arguments or controller data.
@@ -98,21 +100,23 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(live: bool, replay_uinput: bool) -> Result<(), &'static str> {
-    let mut signals =
-        Signals::new([Signal::Term, Signal::Int]).map_err(|_| "cannot watch signals")?;
+async fn run(mode: Mode) -> Result<(), &'static str> {
+    let signals = Signals::new([Signal::Term, Signal::Int]).map_err(|_| "cannot watch signals")?;
     let (updates, changes) = async_channel::bounded(32);
     let (ticks, timers) = async_channel::bounded(1);
-    let mut playback = Playback::new(updates, ticks, replay_uinput);
-    if live {
-        playback.restore_bluetooth(bluetooth::saved::directory());
-    }
-    let state = Arc::new(Mutex::new(playback));
-    let preferences =
-        bluetooth::saved::start(&state).map_err(|_| "cannot start Bluetooth preference writer")?;
-    let bus = Builder::session()
+    let mut workers = Workers::prepare(mode, updates, ticks)?;
+    let bus = claim_service(workers.state.clone()).await?;
+    let result = serve(&bus, &mut workers, signals, changes, timers).await;
+    // Keep the name through cleanup, including partial device startup.
+    workers.shutdown()?;
+    result?;
+    bus.close().await.map_err(|_| "cannot close session bus")
+}
+
+async fn claim_service(state: Arc<Mutex<Playback>>) -> Result<Connection, &'static str> {
+    Builder::session()
         .map_err(|_| "no session bus")?
-        .serve_at(PATH, Service(state.clone()))
+        .serve_at(PATH, Service(state))
         .map_err(|_| "cannot register controller")?
         .allow_name_replacements(false)
         .replace_existing_names(false)
@@ -123,9 +127,18 @@ async fn run(live: bool, replay_uinput: bool) -> Result<(), &'static str> {
         .map_err(|err| match err {
             zbus::Error::NameTaken => "service already running",
             _ => "cannot start session service",
-        })?;
-    let emitter = SignalEmitter::new(&bus, PATH).map_err(|_| "invalid service path")?;
-    let dbus = DBusProxy::new(&bus)
+        })
+}
+
+async fn serve(
+    bus: &Connection,
+    workers: &mut Workers,
+    mut signals: Signals,
+    changes: Receiver<Snapshot>,
+    timers: Receiver<(Instant, u64)>,
+) -> Result<(), &'static str> {
+    let emitter = SignalEmitter::new(bus, PATH).map_err(|_| "invalid service path")?;
+    let dbus = DBusProxy::new(bus)
         .await
         .map_err(|_| "session bus unavailable")?;
     let mut lost = dbus
@@ -133,37 +146,13 @@ async fn run(live: bool, replay_uinput: bool) -> Result<(), &'static str> {
         .await
         .map_err(|_| "cannot watch service ownership")?;
 
-    // Start hardware access only after exclusive service ownership.
-    let workers = if live {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| "cannot start Bluetooth runtime")?;
-        let bt = state.clone();
-        let bluetooth = std::thread::Builder::new()
-            .name("bluetooth".into())
-            .spawn(move || bluetooth::watch(bt, runtime))
-            .map_err(|_| "cannot start Bluetooth worker")?;
-        let usb = state.clone();
-        let usb = std::thread::Builder::new()
-            .name("usb".into())
-            .spawn(move || usb::watch(usb));
-        let Ok(usb) = usb else {
-            state.lock().unwrap().shutdown();
-            join_workers([bluetooth].into_iter().chain(preferences))?;
-            return Err("cannot start USB worker");
-        };
-        vec![usb, bluetooth]
-    } else {
-        vec![]
-    };
-
+    workers.start_devices()?;
     // Keep all bus I/O outside the state lock. A pending signal write must
     // never prevent a timer from advancing the authoritative snapshot.
     let play = async {
         while let Ok((when, revision)) = timers.recv().await {
             Timer::at(when).await;
-            state.lock().unwrap().tick(revision);
+            workers.state.lock().unwrap().tick(revision);
         }
         Err("playback stopped unexpectedly")
     };
@@ -181,7 +170,7 @@ async fn run(live: bool, replay_uinput: bool) -> Result<(), &'static str> {
             .await
             .ok_or("signal stream closed")?
             .map_err(|_| "signal error")?;
-        state.lock().unwrap().shutdown();
+        workers.request_shutdown();
         // Closing the queue lets publish finish after the neutral snapshot.
         Timer::after(Duration::from_secs(2)).await;
         Err("timed out flushing state")
@@ -190,27 +179,9 @@ async fn run(live: bool, replay_uinput: bool) -> Result<(), &'static str> {
         lost.next().await;
         Err("lost session bus ownership")
     };
-    let result = future::or(
+    future::or(
         future::or(shutdown, disconnected),
         future::or(play, publish),
     )
-    .await;
-    // Bus loss or a failed signal write can bypass signal-driven shutdown.
-    state.lock().unwrap().shutdown();
-    join_workers(workers.into_iter().chain(preferences))?;
-    result?;
-    bus.close().await.map_err(|_| "cannot close session bus")
-}
-
-// A failed device thread must not skip draining the preference writer.
-fn join_workers(
-    workers: impl Iterator<Item = std::thread::JoinHandle<()>>,
-) -> Result<(), &'static str> {
-    let mut result = Ok(());
-    for worker in workers {
-        if worker.join().is_err() {
-            result = Err("daemon worker failed");
-        }
-    }
-    result
+    .await
 }

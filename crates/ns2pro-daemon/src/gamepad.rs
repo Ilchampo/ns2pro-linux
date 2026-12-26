@@ -1,5 +1,6 @@
 //! One Linux output slot. The input is the core report already captured in
 //! the daemon snapshot, before any notifications can be dropped for slow clients.
+use crate::Mode;
 use std::io;
 
 use evdev::{
@@ -203,13 +204,13 @@ impl Drop for Pad {
 }
 
 pub struct Gamepad {
-    replay: bool,
+    mode: Mode,
     pad: Option<Pad>,
 }
 
 impl Gamepad {
-    pub fn new(replay: bool) -> Self {
-        Self { replay, pad: None }
+    pub fn new(mode: Mode) -> Self {
+        Self { mode, pad: None }
     }
 
     /// Release before switching sources. Preserve the same uinput fd for
@@ -236,10 +237,10 @@ impl Gamepad {
     ) -> io::Result<()> {
         let connected = state.active.as_ref().is_some_and(|active| active.connected);
         let enabled = match state.source {
-            Source::Live => connected && native_usable == Some(false),
+            Source::Live => self.mode == Mode::Live && connected && native_usable == Some(false),
             // One device for the entire development replay. Keep its slot
             // neutral between scripted attempts so games needn't reopen it.
-            Source::Replay => self.replay,
+            Source::Replay => self.mode == Mode::ReplayUinput,
         };
         if !enabled {
             if let Some(mut pad) = self.pad.take() {

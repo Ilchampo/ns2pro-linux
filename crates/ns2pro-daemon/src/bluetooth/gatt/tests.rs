@@ -107,7 +107,7 @@ impl Link for Script {
 fn connecting() -> (Mutex<Playback>, Attempt, Receiver<Snapshot>) {
     let (updates, changes) = async_channel::bounded(32);
     let (ticks, _) = async_channel::bounded(1);
-    let mut state = Playback::new(updates, ticks, false);
+    let mut state = Playback::new(updates, ticks, crate::Mode::Live);
     state.adapter_changed(Ok("hci0".into()));
     state.start_discovery().unwrap();
     let token = state.bluetooth.scan.as_ref().unwrap().token;

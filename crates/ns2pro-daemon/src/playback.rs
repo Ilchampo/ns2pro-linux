@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{bluetooth::saved::Completion, gamepad::Gamepad, usb};
+use crate::{Mode, bluetooth::saved::Completion, gamepad::Gamepad, usb};
 use async_channel::Sender;
 use ns2pro_core::{Controller, Event, Report, Session};
 use ns2pro_dbus::{Availability, Device, ServiceError, Snapshot, Source, Transport};
@@ -32,15 +32,11 @@ pub struct Playback {
 }
 
 impl Playback {
-    pub fn new(
-        updates: Sender<Snapshot>,
-        ticks: Sender<(Instant, u64)>,
-        replay_uinput: bool,
-    ) -> Self {
+    pub fn new(updates: Sender<Snapshot>, ticks: Sender<(Instant, u64)>, mode: Mode) -> Self {
         Self {
             current: Snapshot::default(),
             bluetooth: Default::default(),
-            gamepad: Gamepad::new(replay_uinput),
+            gamepad: Gamepad::new(mode),
             controller: Controller::default(),
             usb: None,
             usb_issue: None,
@@ -421,7 +417,7 @@ mod tests {
     fn stalled_publisher_keeps_only_the_latest_state_when_full() {
         let (updates, changes) = async_channel::bounded(1);
         let (ticks, timers) = async_channel::bounded(1);
-        let mut playback = Playback::new(updates, ticks, false);
+        let mut playback = Playback::new(updates, ticks, crate::Mode::Live);
         playback.start(Transport::Usb).unwrap();
         // Never drain changes while playback runs.
         for _ in 0..14 {
@@ -443,7 +439,7 @@ mod tests {
     fn stale_timer_cannot_advance_a_new_simulation() {
         let (updates, _changes) = async_channel::bounded(4);
         let (ticks, timers) = async_channel::bounded(1);
-        let mut playback = Playback::new(updates, ticks, false);
+        let mut playback = Playback::new(updates, ticks, crate::Mode::Live);
         playback.start(Transport::Usb).unwrap();
         let (_, stale) = timers.try_recv().unwrap();
         playback.stop().unwrap();

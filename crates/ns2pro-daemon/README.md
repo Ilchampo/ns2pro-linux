@@ -8,11 +8,15 @@ For [Debian permissions and troubleshooting](../../udev), run
 `cargo run --quiet --locked -p ns2pro-daemon -- --diagnostics` in the
 affected desktop session. Only share the reviewed report.
 
-The default daemon monitors USB and checks for a powered Bluetooth adapter.
-It scans for nearby devices only on request.
-Use `cargo run --locked -p ns2pro-daemon -- --replay-only` to skip device
-discovery. Both replay flags disable USB and BlueZ access. Only
-`--replay-uinput` sends simulated input to games.
+Use at most one flag. For example, run
+`cargo run --locked -p ns2pro-daemon -- --replay-only` for a hardware-free demo.
+
+| Flag | Behavior |
+| --- | --- |
+| None | Load saved preferences, claim the session bus name, then monitor USB and check for a powered Bluetooth adapter. Scan for nearby devices only on request. |
+| `--replay-only` | Run simulations without USB, BlueZ, saved preferences or game input. |
+| `--replay-uinput` | Skip USB, BlueZ and saved preferences. Send simulated input to games through a virtual gamepad during replay. |
+| `--diagnostics` | Print a read-only report and exit without starting the service. |
 
 ## Live USB preview
 
