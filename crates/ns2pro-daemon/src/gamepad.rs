@@ -6,6 +6,7 @@ use std::io;
 use evdev::{
     AbsoluteAxisCode as Axis, AbsoluteAxisEvent, BusType, InputEvent, KeyCode as Key, KeyEvent,
 };
+use ns2pro_core::Stick;
 use ns2pro_dbus::{Button, DPad, Input, Snapshot, Source};
 
 const BUTTONS: [(Button, Key); 17] = [
@@ -28,11 +29,14 @@ const BUTTONS: [(Button, Key); 17] = [
     (Button::GR, Key::BTN_TRIGGER_HAPPY4),
 ];
 
+// X reaches the negative limit and inverted Y reaches the positive limit.
+// Advertise the same symmetric range for both.
+const STICK_LIMIT: i32 = Stick::RAW_CENTER as i32;
 const AXES: [(Axis, i32); 6] = [
-    (Axis::ABS_X, 2048),
-    (Axis::ABS_Y, 2048),
-    (Axis::ABS_RX, 2048),
-    (Axis::ABS_RY, 2048),
+    (Axis::ABS_X, STICK_LIMIT),
+    (Axis::ABS_Y, STICK_LIMIT),
+    (Axis::ABS_RX, STICK_LIMIT),
+    (Axis::ABS_RY, STICK_LIMIT),
     (Axis::ABS_HAT0X, 1),
     (Axis::ABS_HAT0Y, 1),
 ];
@@ -57,8 +61,8 @@ impl Frame {
             Left => (-1, 0),
             UpLeft => (-1, -1),
         };
-        // Linux points down. Widen before negating to avoid signed overflow.
-        let stick = |v: i16| i32::from(v).clamp(-2048, 2047);
+        // Clamp in controller units, then widen before inverting Y for Linux.
+        let stick = |v: i16| i32::from(v.clamp(Stick::AXIS_MIN, Stick::AXIS_MAX));
         Self {
             keys: BUTTONS.map(|(button, _)| input.pressed.contains(&button)),
             axes: [

@@ -186,13 +186,12 @@ fn dpad(byte: u8, masks: [u8; 4]) -> Result<DPad, DecodeError> {
     })
 }
 
-// Two unsigned 12-bit axes share the middle byte. Use the nominal center
-// until hardware calibration is available. Positive Y points up.
+// Two unsigned 12-bit axes share the middle byte. Wire Y already points up.
 fn stick(low: u8, shared: u8, high: u8) -> Stick {
     let x = i16::from(low) | (i16::from(shared & 0x0f) << 8);
     let y = i16::from(shared >> 4) | (i16::from(high) << 4);
     Stick {
-        x: x - 2048,
-        y: y - 2048,
+        x: x - Stick::RAW_CENTER,
+        y: y - Stick::RAW_CENTER,
     }
 }

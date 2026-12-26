@@ -14,11 +14,18 @@ fn connected_state(transport: Transport) -> Snapshot {
 }
 
 #[test]
-fn stick_axes_are_centered_with_positive_y_up() {
+fn stick_position_preserves_the_asymmetric_range_and_points_up_for_positive_y() {
     assert_eq!(position((0, 0)), (0.0, 0.0));
     assert_eq!(position((1024, 512)), (0.5, -0.25));
-    assert_eq!(position((-2048, -2048)), (-1.0, 1.0));
-    assert_eq!(position((i16::MAX, i16::MAX)), (1.0, -1.0));
+    assert_eq!(position((-2048, 2047)), (-1.0, -2047.0 / 2048.0));
+    assert_eq!(position((2047, -2048)), (2047.0 / 2048.0, 1.0));
+}
+
+#[test]
+fn out_of_range_stick_values_stop_at_the_plot_bounds() {
+    assert_eq!(position((2048, 2048)), (1.0, -1.0));
+    assert_eq!(position((i16::MIN, i16::MAX)), (-1.0, -1.0));
+    assert_eq!(position((i16::MAX, i16::MIN)), (1.0, 1.0));
 }
 
 #[test]
@@ -78,8 +85,8 @@ fn restored_snapshot_and_disconnect_reset_every_control() {
         let mut active = connected_state(transport);
         active.input.pressed = Button::ALL.to_vec();
         active.input.dpad = DPad::DownLeft;
-        active.input.left = (-2048, 150);
-        active.input.right = (2047, -510);
+        active.input.left = (-2048, 2047);
+        active.input.right = (2047, -2048);
         tester.update(&Snapshot::default(), &active);
         assert!(
             tester
@@ -89,8 +96,10 @@ fn restored_snapshot_and_disconnect_reset_every_control() {
         );
         assert_eq!(tester.held.text(), "X + A + B + Y");
         assert_eq!(tester.direction.text(), "Down-left");
-        assert_eq!(tester.left.axes.get(), (-2048, 150));
-        assert_eq!(tester.right.axes.get(), (2047, -510));
+        assert_eq!(tester.left.axes.get(), active.input.left);
+        assert_eq!(tester.right.axes.get(), active.input.right);
+        assert_eq!(tester.left.values.text(), "X -2048   Y 2047");
+        assert_eq!(tester.right.values.text(), "X 2047   Y -2048");
         // An inactive snapshot must be neutral even if stale fields are supplied.
         let mut disconnected = active.clone();
         disconnected.active = None;

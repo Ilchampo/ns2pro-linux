@@ -80,9 +80,10 @@ fn diamond(parent: &Box, keys: &[Label; 4]) {
     parent.append(&grid);
 }
 
-// Raw signed axes use a nominal 12-bit center. Screen Y increases downward.
+// Scale both directions equally. Screen Y increases downward.
 fn position((x, y): (i16, i16)) -> (f64, f64) {
-    let axis = |v: i16| (f64::from(v) / 2048.0).clamp(-1.0, 1.0);
+    let scale = f64::from(ns2pro_core::Stick::RAW_CENTER);
+    let axis = |v: i16| (f64::from(v) / scale).clamp(-1.0, 1.0);
     (axis(x), -axis(y))
 }
 
