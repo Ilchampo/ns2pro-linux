@@ -69,32 +69,35 @@ impl Manager {
             error: Cell::new(None),
         });
         let view = &manager.view;
-        manager.bind(&view.scan, |c| c.discovery);
-        manager.bind(&view.connection, |c| c.connection);
-        manager.bind(&view.forget, |c| c.forget);
-        manager.bind(&view.play_usb, |c| {
+        let actions = &view.actions;
+        manager.bind(&actions.scan, |c| c.discovery);
+        manager.bind(&actions.connection, |c| c.connection);
+        manager.bind(&actions.forget, |c| c.forget);
+        manager.bind(&view.replay.play_usb, |c| {
             c.can_replay.then_some(Action::Replay(Transport::Usb))
         });
-        manager.bind(&view.play_ble, |c| {
+        manager.bind(&view.replay.play_ble, |c| {
             c.can_replay.then_some(Action::Replay(Transport::Bluetooth))
         });
-        manager.bind(&view.stop, |c| c.replaying.then_some(Action::StopReplay));
+        manager.bind(&view.replay.stop, |c| {
+            c.replaying.then_some(Action::StopReplay)
+        });
         let weak = Rc::downgrade(&manager);
-        view.cancel.connect_clicked(move |_| {
+        actions.cancel.connect_clicked(move |_| {
             if let Some(manager) = weak.upgrade() {
                 manager.confirming.set(false);
-                manager.render();
+                manager.render_controls();
             }
         });
         let weak = Rc::downgrade(&manager);
-        view.devices.connect_selected_notify(move |_| {
+        actions.devices.connect_selected_notify(move |_| {
             if let Some(manager) = weak.upgrade() {
                 manager.confirming.set(false);
                 manager.error.set(None);
-                manager.render();
+                manager.render_controls();
             }
         });
-        manager.render();
+        manager.update_devices(Snapshot::default());
         manager
     }
 
@@ -103,26 +106,23 @@ impl Manager {
             return Controls::default();
         }
         let state = self.state.borrow();
-        model::controls(
-            &state,
-            state.devices.get(self.view.devices.selected() as usize),
-        )
+        model::controls(&state, self.view.actions.selected(&state.devices))
     }
 
-    fn render(&self) {
+    fn render_controls(&self) {
         let online = self.proxy.borrow().is_some();
         let controls = self.controls();
         if controls.forget.is_none() {
             self.confirming.set(false);
         }
         let confirming = self.confirming.get();
-        self.view.render(
-            &self.state.borrow(),
-            online,
-            &controls,
-            self.pending.get(),
-            confirming,
-        );
+        let pending = self.pending.get();
+        let state = self.state.borrow();
+        self.view.render_connection(&state, online, &controls);
+        self.view
+            .actions
+            .render(&state, online, &controls, pending, confirming);
+        self.view.replay.render(&controls, pending, confirming);
         let message = if confirming {
             Some("Forget this controller in NS2Pro? Bluetooth pairings will stay unchanged.")
         } else {
@@ -132,26 +132,33 @@ impl Manager {
         self.view.notice.set_visible(message.is_some());
     }
 
-    fn update(&self, snapshot: Snapshot) {
+    fn update_devices(&self, snapshot: Snapshot) {
+        self.view.guidance.usb_issue.set(None);
+        self.view.guidance.bluetooth_issue.set(None);
         let previous = self.state.replace(snapshot);
         let state = self.state.borrow();
         self.view.tester.update(&previous, &state);
+        self.view.power.render(&state);
         if previous.devices != state.devices || previous.active != state.active {
-            let selected = previous
-                .devices
-                .get(self.view.devices.selected() as usize)
-                .map(|d| d.id);
+            let selected = self.view.actions.selected(&previous.devices).map(|d| d.id);
             let active = state.active.as_ref().and_then(|a| a.device_id);
             self.confirming.set(false);
-            self.view.set_devices(&state.devices, active.or(selected));
+            self.view
+                .actions
+                .set_devices(&state.devices, active.or(selected));
         }
-        self.render();
+        self.render_controls();
     }
 
-    fn update_devices(&self, snapshot: Snapshot) {
-        self.view.usb_issue.set(None);
-        self.view.bluetooth_issue.set(None);
-        self.update(snapshot);
+    fn update_input(&self, snapshot: Snapshot, changes: model::InputChanges) {
+        let previous = self.state.replace(snapshot);
+        let state = self.state.borrow();
+        if changes.tester {
+            self.view.tester.update(&previous, &state);
+        }
+        if changes.power {
+            self.view.power.render(&state);
+        }
     }
 
     async fn lookup<T>(
@@ -165,7 +172,8 @@ impl Manager {
         }
         if let Ok(Some(issue)) = request.await {
             target.set(Some(issue));
-            self.render();
+            self.view
+                .render_connection(&self.state.borrow(), true, &self.controls());
         }
     }
 
@@ -175,12 +183,10 @@ impl Manager {
     ) -> Result<Snapshot, ClientError> {
         loop {
             let snapshot = subscription.next_change().await?;
-            // A revision alone can signal a failed background probe. Only
-            // ordinary control and power changes keep the current lookups.
-            if !model::input_only(&self.state.borrow(), &snapshot) {
+            let Some(changes) = model::input_changes(&self.state.borrow(), &snapshot) else {
                 return Ok(snapshot);
-            }
-            self.update(snapshot);
+            };
+            self.update_input(snapshot, changes);
         }
     }
 
@@ -207,11 +213,15 @@ impl Manager {
         let proxy = subscription.commands().clone();
         let diagnostics = async {
             let requests = future::zip(
-                self.lookup(query_usb, proxy.get_usb_issue(), &self.view.usb_issue),
+                self.lookup(
+                    query_usb,
+                    proxy.get_usb_issue(),
+                    &self.view.guidance.usb_issue,
+                ),
                 self.lookup(
                     query_bluetooth,
                     proxy.get_bluetooth_issue(),
-                    &self.view.bluetooth_issue,
+                    &self.view.guidance.bluetooth_issue,
                 ),
             );
             let _ = glib::future_with_timeout(diagnostic_timeout, requests).await;
@@ -291,13 +301,13 @@ impl Manager {
             }
             if matches!(action, Action::Forget(_)) && !manager.confirming.get() {
                 manager.confirming.set(true);
-                manager.render();
+                manager.render_controls();
                 return;
             }
             manager.confirming.set(false);
             manager.pending.set(true);
             manager.error.set(None);
-            manager.render();
+            manager.render_controls();
             let generation = manager.generation.get();
             glib::spawn_future_local(async move {
                 let result =
@@ -311,7 +321,7 @@ impl Manager {
                     Ok(Err(error)) => Some(model::error_message(action, error)),
                     Err(_) => Some("The service did not respond. Check the connection."),
                 });
-                manager.render();
+                manager.render_controls();
             });
         });
     }

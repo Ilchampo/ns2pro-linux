@@ -51,14 +51,6 @@ async fn reply(request: Reply, issue: UsbIssue) {
     dispatched.await;
 }
 
-// Emit outside the service's lock while a diagnostic method is suspended.
-async fn publish(bus: &Connection, state: &mut Snapshot, manager: &Manager) {
-    state.revision += 1;
-    let emitter = SignalEmitter::new(bus, PATH).unwrap();
-    TestService::state_changed(&emitter, state).await.unwrap();
-    until(|| manager.state.borrow().revision == state.revision).await;
-}
-
 #[gtk::test]
 #[ignore = "requires a private session bus and display, see README"]
 async fn delayed_diagnostics_never_block_input_or_cross_owners() {
@@ -96,16 +88,35 @@ async fn exercise_delayed_replies() {
     let view = &manager.view;
     let first_probe = requests.recv().await.unwrap();
     let mut state = connected.clone();
+
+    // Mark unrelated widgets so even a redundant render of the same value is detectable.
+    assert!(view.actions.connection.grab_focus());
+    view.actions.connection.set_label("action marker");
+    view.power.battery.set_text("power marker");
+    view.status.set_text("status marker");
     state.input.pressed.push(Button::A);
-    publish(&first, &mut state, &manager).await;
-    assert_eq!(view.tester.held.text(), "A");
-    state.input.left = (1024, 0);
-    state.input.level = Some((5, 9));
-    publish(&first, &mut state, &manager).await;
-    assert!(view.battery.text().starts_with("Battery 5/9"));
+    emit_change(&first, &mut state).await;
     state.input.pressed.clear();
     publish(&first, &mut state, &manager).await;
     assert_eq!(view.tester.held.text(), "Released");
+    assert_eq!(view.tester.last.text(), "Last press   A");
+    state.input.left = (1024, 0);
+    publish(&first, &mut state, &manager).await;
+    assert_eq!(view.tester.left_axes(), (1024, 0));
+    assert_eq!(view.power.battery.text(), "power marker");
+    state.input.level = Some((5, 9));
+    publish(&first, &mut state, &manager).await;
+    assert!(view.power.battery.text().starts_with("Battery 5/9"));
+    assert_eq!(view.tester.last.text(), "Last press   A");
+    state.input.left = (-100, 100);
+    state.input.charging = Some(true);
+    publish(&first, &mut state, &manager).await;
+    assert_eq!(view.tester.left_axes(), (-100, 100));
+    assert!(view.power.battery.text().ends_with("Charging"));
+    assert_eq!(view.status.text(), "status marker");
+    assert_eq!(view.actions.connection.label().unwrap(), "action marker");
+    assert!(view.actions.connection.is_focus());
+    assert_eq!(view.actions.devices.selected(), 1);
     assert!(requests.is_empty());
 
     // A revision-only background failure supersedes the first lookup.
@@ -116,19 +127,22 @@ async fn exercise_delayed_replies() {
     publish(&first, &mut state, &manager).await;
     assert_eq!(view.tester.held.text(), "B");
     assert_eq!(
-        view.guidance(Transport::Usb),
+        view.guidance.detail(Transport::Usb),
         model::guidance(Transport::Usb, Availability::PermissionDenied)
     );
 
     state.active = None;
-    state.input = Snapshot::default().input;
+    // Disconnect must clear the previous readings even if the payload is stale.
     publish(&first, &mut state, &manager).await;
     assert_eq!(view.status.text(), "Disconnected");
     assert_eq!(view.tester.held.text(), "Released");
-    assert_eq!(view.battery.text(), "Battery unavailable");
+    assert_eq!(view.tester.last.text(), "Last press  —");
+    assert_eq!(view.tester.left_axes(), (0, 0));
+    assert_eq!(view.power.battery.text(), "Battery unavailable");
     let disconnected_probe = requests.recv().await.unwrap();
     until(|| {
-        view.guidance(Transport::Bluetooth) == model::bluetooth_recovery(BluetoothIssue::Denied)
+        view.guidance.detail(Transport::Bluetooth)
+            == model::bluetooth_recovery(BluetoothIssue::Denied)
     })
     .await;
     assert!(requests.is_empty());
@@ -137,20 +151,20 @@ async fn exercise_delayed_replies() {
     first.release_name(SERVICE).await.unwrap();
     until(|| manager.proxy.borrow().is_none()).await;
     assert_eq!(view.status.text(), "Service offline");
-    assert_eq!(view.bluetooth_issue.get(), None);
+    assert_eq!(view.guidance.bluetooth_issue.get(), None);
     assert_eq!(*manager.state.borrow(), Snapshot::default());
     let (replacement, requests) = serve(&connected).await;
     let current = requests.recv().await.unwrap();
     reply(current, UsbIssue::ConfigurationDenied).await;
     let current_guidance = model::usb_recovery(UsbIssue::ConfigurationDenied);
-    until(|| view.guidance(Transport::Usb) == current_guidance).await;
+    until(|| view.guidance.detail(Transport::Usb) == current_guidance).await;
     reply(second_probe, UsbIssue::OutputMissing).await;
     reply(disconnected_probe, UsbIssue::Busy).await;
     let mut state = connected;
     state.input.pressed.push(Button::A);
     publish(&replacement, &mut state, &manager).await;
     assert_eq!(view.tester.held.text(), "A");
-    assert_eq!(view.guidance(Transport::Usb), current_guidance);
+    assert_eq!(view.guidance.detail(Transport::Usb), current_guidance);
     assert!(requests.is_empty());
 
     publish(&replacement, &mut state, &manager).await;

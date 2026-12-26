@@ -211,6 +211,11 @@ impl Tester {
         }
     }
 
+    #[cfg(test)]
+    pub fn left_axes(&self) -> (i16, i16) {
+        self.left.axes.get()
+    }
+
     pub fn update(&self, previous: &Snapshot, state: &Snapshot) {
         let input = connected(state);
         let same_session = state.active == previous.active && state.source == previous.source;
