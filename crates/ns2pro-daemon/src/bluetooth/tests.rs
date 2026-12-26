@@ -15,6 +15,58 @@ fn service() -> (Mutex<Playback>, Receiver<Snapshot>) {
 }
 
 #[test]
+fn saturated_writer_keeps_latest_selection_and_finishes_forget_after_caller_leaves() {
+    use std::sync::mpsc;
+
+    let (state, _changes) = service();
+    let state = Arc::new(state);
+    let (started, writes) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let limit = Duration::from_secs(5);
+    let writer = saved::start_writer(&state, move |snapshot| {
+        started
+            .send((snapshot.automatic, snapshot.records.len()))
+            .unwrap();
+        if snapshot.automatic == Some(1) {
+            gate.recv_timeout(limit).unwrap();
+        }
+        Ok(())
+    })
+    .unwrap();
+
+    let select = |byte: u8| {
+        state.lock().unwrap().bluetooth.remember(Candidate {
+            id: u64::from(byte),
+            address: [byte; 6],
+        });
+    };
+    select(1);
+    assert_eq!(writes.recv_timeout(limit).unwrap(), (Some(1), 1));
+    for byte in 2..=8 {
+        select(byte);
+    }
+    {
+        let mut s = state.lock().unwrap();
+        s.show_saved();
+        drop(s.forget(8).unwrap());
+        assert!(matches!(s.forget(1), Err(ServiceError::Busy(_))));
+        s.shutdown();
+    }
+
+    release.send(()).unwrap();
+    assert_eq!(writes.recv_timeout(limit).unwrap(), (Some(8), 8));
+    assert_eq!(writes.recv_timeout(limit).unwrap(), (None, 7));
+    assert_eq!(
+        writes.recv_timeout(limit),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+    writer.join().unwrap();
+    let s = state.lock().unwrap();
+    assert!(s.bluetooth.saved.automatic.is_none());
+    assert!(s.current.devices.iter().all(|device| device.id != 8));
+}
+
+#[test]
 fn identify_only_nintendo_pro_advertisements() {
     assert!(pro_controller(COMPANY, &PRO));
     assert!(!pro_controller(0x057e, &PRO));

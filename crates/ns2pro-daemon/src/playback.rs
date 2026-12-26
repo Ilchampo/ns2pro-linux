@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{gamepad::Gamepad, usb};
+use crate::{bluetooth::saved::Completion, gamepad::Gamepad, usb};
 use async_channel::Sender;
 use ns2pro_core::{Controller, Event, Report, Session};
 use ns2pro_dbus::{Availability, Device, ServiceError, Snapshot, Source, Transport};
@@ -53,6 +53,8 @@ impl Playback {
     pub fn require_idle(&self) -> Result<(), ServiceError> {
         if self.stopping() {
             Err(ServiceError::Unavailable("service stopping".into()))
+        } else if self.bluetooth.saving_preferences() {
+            Err(ServiceError::Busy("saving Bluetooth preferences".into()))
         } else if self.current.source == Source::Replay {
             Err(ServiceError::Busy("simulation in progress".into()))
         } else if self.current.discovering {
@@ -279,21 +281,19 @@ impl Playback {
         }
     }
 
-    pub fn disconnect(&mut self) -> Result<(), ServiceError> {
+    pub fn disconnect(&mut self) -> Result<Completion, ServiceError> {
         self.cancel_probe();
         if let Some((_, session)) = self.usb_request() {
             let handed_off = self.usb.as_ref().unwrap().resume.is_some();
             self.usb_failed(&session, usb::Error::Cancelled);
             if !handed_off {
-                return Ok(());
+                return Ok(Completion::default());
             }
         } else if !self.disconnect_bluetooth() {
             self.require_idle()?;
             return Err(ServiceError::InvalidState("no live controller".into()));
         }
-        self.bluetooth
-            .disarm()
-            .map_err(|_| ServiceError::Failed("could not save disconnect preference".into()))
+        self.bluetooth.disarm()
     }
 
     pub fn start(&mut self, transport: Transport) -> Result<(), ServiceError> {
@@ -381,6 +381,7 @@ impl Playback {
         if self.current.discovering {
             let _ = self.stop_discovery();
         }
+        self.bluetooth.close_writer();
         self.updates.close();
         self.bluetooth.clear();
     }

@@ -47,16 +47,18 @@ impl Service {
         self.0.lock().unwrap().connect(id)
     }
 
-    fn disconnect(&self) -> Result<(), ServiceError> {
-        self.0.lock().unwrap().disconnect()
+    async fn disconnect(&self) -> Result<(), ServiceError> {
+        let completion = self.0.lock().unwrap().disconnect()?;
+        completion.wait().await
     }
 
     fn reconnect(&self, id: u64) -> Result<(), ServiceError> {
         self.0.lock().unwrap().reconnect(id)
     }
 
-    fn forget(&self, id: u64) -> Result<(), ServiceError> {
-        self.0.lock().unwrap().forget(id)
+    async fn forget(&self, id: u64) -> Result<(), ServiceError> {
+        let completion = self.0.lock().unwrap().forget(id)?;
+        completion.wait().await
     }
 
     fn start_simulation(&self, transport: Transport) -> Result<(), ServiceError> {
@@ -106,6 +108,8 @@ async fn run(live: bool, replay_uinput: bool) -> Result<(), &'static str> {
         playback.restore_bluetooth(bluetooth::saved::directory());
     }
     let state = Arc::new(Mutex::new(playback));
+    let preferences =
+        bluetooth::saved::start(&state).map_err(|_| "cannot start Bluetooth preference writer")?;
     let bus = Builder::session()
         .map_err(|_| "no session bus")?
         .serve_at(PATH, Service(state.clone()))
@@ -143,11 +147,12 @@ async fn run(live: bool, replay_uinput: bool) -> Result<(), &'static str> {
         let usb = state.clone();
         let usb = std::thread::Builder::new()
             .name("usb".into())
-            .spawn(move || usb::watch(usb))
-            .map_err(|_| {
-                state.lock().unwrap().shutdown();
-                "cannot start USB worker"
-            })?;
+            .spawn(move || usb::watch(usb));
+        let Ok(usb) = usb else {
+            state.lock().unwrap().shutdown();
+            join_workers([bluetooth].into_iter().chain(preferences))?;
+            return Err("cannot start USB worker");
+        };
         vec![usb, bluetooth]
     } else {
         vec![]
@@ -192,9 +197,20 @@ async fn run(live: bool, replay_uinput: bool) -> Result<(), &'static str> {
     .await;
     // Bus loss or a failed signal write can bypass signal-driven shutdown.
     state.lock().unwrap().shutdown();
-    for worker in workers {
-        worker.join().map_err(|_| "device worker failed")?;
-    }
+    join_workers(workers.into_iter().chain(preferences))?;
     result?;
     bus.close().await.map_err(|_| "cannot close session bus")
+}
+
+// A failed device thread must not skip draining the preference writer.
+fn join_workers(
+    workers: impl Iterator<Item = std::thread::JoinHandle<()>>,
+) -> Result<(), &'static str> {
+    let mut result = Ok(());
+    for worker in workers {
+        if worker.join().is_err() {
+            result = Err("daemon worker failed");
+        }
+    }
+    result
 }

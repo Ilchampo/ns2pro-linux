@@ -1,6 +1,11 @@
 use super::*;
-use crate::usb::Error;
+use crate::{Service, bluetooth::saved::start_writer, usb::Error};
+use futures_lite::future::poll_once;
 use ns2pro_dbus::{Availability, Device};
+use std::{
+    pin::pin,
+    sync::{Arc, mpsc},
+};
 
 fn attach(s: &mut Playback, id: u64) -> Session {
     s.usb_devices(
@@ -26,6 +31,86 @@ fn assert_active(s: &Playback, transport: Transport, connected: bool) {
     if !connected {
         assert_eq!(s.current.input, Snapshot::default().input);
     }
+}
+
+#[tokio::test]
+async fn slow_preference_writes_allow_input_and_usb_but_commands_wait_for_completion() {
+    let (state, bt, changes) = connecting();
+    let state = Arc::new(state);
+    let service = Service(state.clone());
+    let (link, send, _) = script(Scenario::Stream);
+
+    // Block each write until the test has observed its effects on live state.
+    let (started, writes) = async_channel::bounded(1);
+    let (release, gate) = mpsc::channel();
+    let writer = start_writer(&state, move |snapshot| {
+        started
+            .try_send((snapshot.automatic, snapshot.records.len()))
+            .unwrap();
+        gate.recv_timeout(Duration::from_secs(5)).unwrap();
+        Ok(())
+    })
+    .unwrap();
+
+    let exercise = async {
+        for name in ["idle", "button-A"] {
+            send.try_send(packet(PRO_UUID, name)).unwrap();
+        }
+        assert_eq!(writes.recv().await.unwrap(), (Some(bt.id), 1));
+        assert_eq!(changes.recv().await.unwrap().input.pressed, [Button::A]);
+        send.try_send(packet(PRO_UUID, "idle")).unwrap();
+        let released = changes.recv().await.unwrap();
+        assert!(released.input.pressed.is_empty());
+        assert!(released.active.unwrap().connected);
+
+        {
+            let mut s = state.lock().unwrap();
+            let usb = attach(&mut s, 1);
+            s.usb_report(&usb, wireless("button-B"), true).unwrap();
+        }
+        let (snapshot,) = service.get_snapshot();
+        assert_eq!(snapshot.active.unwrap().transport, Transport::Usb);
+        assert_eq!(snapshot.input.pressed, [Button::B]);
+
+        // Disconnect must wait for its own manual write, even after the older save finishes.
+        let mut disconnect = pin!(service.disconnect());
+        assert!(poll_once(&mut disconnect).await.is_none());
+        assert!(service.get_snapshot().0.active.is_none());
+        release.send(()).unwrap();
+        assert_eq!(writes.recv().await.unwrap(), (None, 1));
+        assert!(poll_once(&mut disconnect).await.is_none());
+        release.send(()).unwrap();
+        disconnect.await.unwrap();
+
+        let mut forget = pin!(service.forget(bt.id));
+        assert!(poll_once(&mut forget).await.is_none());
+        assert_eq!(writes.recv().await.unwrap(), (None, 0));
+        let controller = || {
+            service
+                .get_snapshot()
+                .0
+                .devices
+                .into_iter()
+                .find(|d| d.id == bt.id)
+        };
+        assert!(controller().unwrap().saved);
+        assert!(matches!(
+            service.reconnect(bt.id),
+            Err(ServiceError::Busy(_))
+        ));
+        state.lock().unwrap().shutdown();
+        assert!(poll_once(&mut forget).await.is_none());
+        release.send(()).unwrap();
+        forget.await.unwrap();
+        assert!(controller().is_none());
+        assert!(writes.recv().await.is_err());
+    };
+    timeout(Duration::from_secs(10), async {
+        tokio::join!(serve(&state, &bt, link), exercise);
+    })
+    .await
+    .unwrap();
+    writer.join().unwrap();
 }
 
 #[tokio::test(start_paused = true)]

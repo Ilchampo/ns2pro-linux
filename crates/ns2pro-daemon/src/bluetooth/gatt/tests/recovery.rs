@@ -1,10 +1,15 @@
 use super::*;
-use crate::bluetooth::{Adapter, Backend, worker};
+use crate::{
+    Service,
+    bluetooth::{Adapter, Backend, saved, worker},
+};
 use std::{
     cell::Cell,
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    sync::{Arc, MutexGuard},
+    thread::JoinHandle,
 };
 
 struct Radio(Rc<Cell<bool>>);
@@ -125,33 +130,103 @@ fn restored_snapshot(dir: &Path) -> Snapshot {
     restarted.current
 }
 
+struct Daemon {
+    service: Service,
+    writer: JoinHandle<()>,
+    _changes: Receiver<Snapshot>,
+}
+
+impl Daemon {
+    fn new(playback: Playback, changes: Receiver<Snapshot>) -> Self {
+        let state = Arc::new(Mutex::new(playback));
+        let writer = saved::start(&state)
+            .unwrap()
+            .expect("usable state directory");
+        Self {
+            service: Service(state),
+            writer,
+            _changes: changes,
+        }
+    }
+
+    fn connecting(dir: &Path) -> (Self, Attempt) {
+        let (state, attempt, changes) = connecting();
+        let mut playback = state.into_inner().unwrap();
+        playback.restore_bluetooth(Some(dir.to_owned()));
+        (Self::new(playback, changes), attempt)
+    }
+
+    fn restart(dir: &Path) -> Self {
+        let (playback, changes) = restore(dir);
+        Self::new(playback, changes)
+    }
+
+    fn state(&self) -> MutexGuard<'_, Playback> {
+        self.service.0.lock().unwrap()
+    }
+
+    fn report(&self, attempt: &Attempt) -> Result<(), Failure> {
+        self.state()
+            .bluetooth_report(attempt, Report::default(), true)
+    }
+
+    async fn flush(&self) {
+        saved::flush(&self.service.0).await;
+    }
+
+    fn shutdown(self) {
+        self.state().shutdown();
+        self.writer.join().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn memory_only_preferences_do_not_start_a_writer_or_wait_on_storage() {
+    let (state, attempt, _changes) = connecting();
+    let service = Service(Arc::new(state));
+    assert!(saved::start(&service.0).unwrap().is_none());
+    service
+        .0
+        .lock()
+        .unwrap()
+        .bluetooth_report(&attempt, Report::default(), true)
+        .unwrap();
+    service.disconnect().await.unwrap();
+    assert!(service.get_snapshot().0.devices[0].saved);
+    service.forget(attempt.id).await.unwrap();
+    assert!(service.get_snapshot().0.devices.is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn failed_save_retries_on_reconnect_but_not_on_every_report() {
     let dir = state_directory("reconnect");
     let file = dir.join("bluetooth");
-    let (state, attempt, _changes) = connecting();
-    let mut s = state.lock().unwrap();
-    s.restore_bluetooth(Some(dir.clone()));
+    let (daemon, attempt) = Daemon::connecting(&dir);
 
     // Block the final rename after loading a valid, empty directory.
     fs::create_dir(&file).unwrap();
-    s.bluetooth_report(&attempt, Report::default(), true)
-        .unwrap();
-    assert!(s.current.devices[0].saved);
-    assert_eq!(s.bluetooth.saved.automatic, Some(attempt.id));
+    daemon.report(&attempt).unwrap();
+    daemon.flush().await;
+    assert!(daemon.service.get_snapshot().0.devices[0].saved);
+    assert_eq!(daemon.state().bluetooth.saved.automatic, Some(attempt.id));
     fs::remove_dir(&file).unwrap();
-    s.bluetooth_report(&attempt, Report::default(), true)
-        .unwrap();
+    daemon.report(&attempt).unwrap();
+    daemon.flush().await;
     assert!(!file.exists());
 
-    s.end_bluetooth(&attempt, Some(Failure(Issue::Reports, Fault::Lost)));
-    assert!(s.cancel_retry());
-    s.reconnect(attempt.id).unwrap();
-    let retry = s.bluetooth.attempt.clone().unwrap();
+    {
+        let mut s = daemon.state();
+        s.end_bluetooth(&attempt, Some(Failure(Issue::Reports, Fault::Lost)));
+        assert!(s.cancel_retry());
+    }
+    daemon.service.reconnect(attempt.id).unwrap();
+    let retry = daemon.state().bluetooth.attempt.clone().unwrap();
+    daemon.flush().await;
     assert!(!file.exists());
-    s.bluetooth_report(&retry, Report::default(), true).unwrap();
+    daemon.report(&retry).unwrap();
+    daemon.flush().await;
     assert!(file.is_file());
-    s.shutdown();
+    daemon.shutdown();
 
     let (restarted, _changes) = restore(&dir);
     assert_eq!(restarted.current.devices.len(), 1);
@@ -170,37 +245,40 @@ async fn failed_save_retries_on_reconnect_but_not_on_every_report() {
 async fn failed_save_preserves_the_last_file_and_retries_the_latest_choice() {
     let dir = state_directory("manual");
     let file = dir.join("bluetooth");
-    let (state, attempt, _changes) = connecting();
-    let mut s = state.lock().unwrap();
-    s.restore_bluetooth(Some(dir.clone()));
-    s.bluetooth_report(&attempt, Report::default(), true)
-        .unwrap();
+    let (daemon, attempt) = Daemon::connecting(&dir);
+    let service = &daemon.service;
+    daemon.report(&attempt).unwrap();
+    daemon.flush().await;
     let original = fs::read(&file).unwrap();
 
     // Block temporary file creation without touching the previous preference.
     let blocked = dir.join(format!(".bluetooth-{}", std::process::id()));
     fs::create_dir(&blocked).unwrap();
-    assert!(matches!(s.disconnect(), Err(ServiceError::Failed(_))));
-    assert!(s.current.active.is_none());
-    assert!(s.bluetooth.saved.automatic.is_none());
-    assert!(matches!(s.forget(attempt.id), Err(ServiceError::Failed(_))));
-    assert!(s.current.devices[0].saved);
+    assert!(matches!(
+        service.disconnect().await,
+        Err(ServiceError::Failed(_))
+    ));
+    assert!(service.get_snapshot().0.active.is_none());
+    assert!(daemon.state().bluetooth.saved.automatic.is_none());
+    assert!(matches!(
+        service.forget(attempt.id).await,
+        Err(ServiceError::Failed(_))
+    ));
+    assert!(service.get_snapshot().0.devices[0].saved);
     assert_eq!(fs::read(&file).unwrap(), original);
     fs::remove_dir(&blocked).unwrap();
 
     // Cancel setup before input can rearm automatic recovery.
-    s.reconnect(attempt.id).unwrap();
-    let cancelled = s.bluetooth.attempt.clone().unwrap();
-    s.disconnect().unwrap();
+    service.reconnect(attempt.id).unwrap();
+    let cancelled = daemon.state().bluetooth.attempt.clone().unwrap();
+    service.disconnect().await.unwrap();
     let manual = restored_snapshot(&dir);
     assert_eq!(manual.devices.len(), 1);
     assert!(manual.active.is_none());
 
-    s.forget(attempt.id).unwrap();
-    assert!(
-        s.bluetooth_report(&cancelled, Report::default(), true)
-            .is_err()
-    );
+    service.forget(attempt.id).await.unwrap();
+    assert!(daemon.report(&cancelled).is_err());
+    daemon.shutdown();
     assert!(restored_snapshot(&dir).devices.is_empty());
     fs::remove_dir_all(dir).unwrap();
 }
@@ -208,71 +286,79 @@ async fn failed_save_preserves_the_last_file_and_retries_the_latest_choice() {
 #[tokio::test(start_paused = true)]
 async fn restart_restores_only_last_stream_and_forget_preserves_the_other_device() {
     let dir = state_directory("restart");
-    let (state, attempt, _changes) = connecting();
-    let mut s = state.lock().unwrap();
-    s.restore_bluetooth(Some(dir.clone()));
-    s.bluetooth_report(&attempt, Report::default(), true)
-        .unwrap();
-    s.disconnect().unwrap();
+    let (daemon, attempt) = Daemon::connecting(&dir);
+    let service = &daemon.service;
+    daemon.report(&attempt).unwrap();
+    service.disconnect().await.unwrap();
     assert!(restored_snapshot(&dir).active.is_none());
-    s.start_discovery().unwrap();
-    let token = s.bluetooth.scan.as_ref().unwrap().token;
-    for byte in [7, 8] {
-        s.discovery_event(
-            token,
-            ScanEvent::Advertisement([byte; 6], COMPANY, vec![1, 0, 3, 0x7e, 5, 0x69, 0x20]),
-        );
-    }
-    assert_eq!(s.current.devices[0].id, attempt.id);
-    let second = s.current.devices[1].id;
-    s.connect(second).unwrap();
-    s.connect(second).unwrap();
-    let active = s.bluetooth.attempt.clone().unwrap();
-    s.bluetooth_report(&active, Report::default(), true)
-        .unwrap();
-    assert!(matches!(s.forget(second), Err(ServiceError::Busy(_))));
-    s.shutdown();
-    drop(s);
+    service.start_discovery().unwrap();
+    let second = {
+        let mut s = daemon.state();
+        let token = s.bluetooth.scan.as_ref().unwrap().token;
+        for byte in [7, 8] {
+            s.discovery_event(
+                token,
+                ScanEvent::Advertisement([byte; 6], COMPANY, vec![1, 0, 3, 0x7e, 5, 0x69, 0x20]),
+            );
+        }
+        assert_eq!(s.current.devices[0].id, attempt.id);
+        s.current.devices[1].id
+    };
+    service.connect(second).unwrap();
+    service.connect(second).unwrap();
+    let active = daemon.state().bluetooth.attempt.clone().unwrap();
+    daemon.report(&active).unwrap();
+    assert!(matches!(
+        service.forget(second).await,
+        Err(ServiceError::Busy(_))
+    ));
+    // Shutdown must drain the last automatic save before restart.
+    daemon.shutdown();
     let file = dir.join("bluetooth");
     assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-    let (mut restarted, _changes) = restore(&dir);
-    assert_eq!(restarted.current.devices.len(), 2);
-    assert!(restarted.current.devices.iter().all(|d| d.saved));
-    let last = restarted.current.devices[1].id;
-    assert_eq!(
-        restarted.current.active.as_ref().unwrap().device_id,
-        Some(last)
-    );
-    assert_eq!(restarted.current.input, Snapshot::default().input);
-    restarted.disconnect().unwrap();
+
+    let restarted = Daemon::restart(&dir);
+    let service = &restarted.service;
+    let snapshot = service.get_snapshot().0;
+    assert_eq!(snapshot.devices.len(), 2);
+    assert!(snapshot.devices.iter().all(|d| d.saved));
+    let last = snapshot.devices[1].id;
+    assert_eq!(snapshot.active.unwrap().device_id, Some(last));
+    assert_eq!(snapshot.input, Snapshot::default().input);
+    service.disconnect().await.unwrap();
     assert!(restored_snapshot(&dir).active.is_none());
     // A failed atomic replacement must leave both saved entries visible.
     let backup = dir.join("backup");
     fs::rename(&file, &backup).unwrap();
     fs::create_dir(&file).unwrap();
     assert!(matches!(
-        restarted.forget(last),
+        service.forget(last).await,
         Err(ServiceError::Failed(_))
     ));
-    assert_eq!(restarted.current.devices.len(), 2);
+    assert_eq!(service.get_snapshot().0.devices.len(), 2);
     fs::remove_dir(&file).unwrap();
     fs::rename(backup, &file).unwrap();
-    restarted.forget(last).unwrap();
-    assert!(restarted.reconnect(last).is_err());
-    assert!(restarted.connect(last).is_err());
-    let (mut remaining, _changes) = restore(&dir);
-    assert_eq!(remaining.current.devices.len(), 1);
-    assert_eq!(remaining.bluetooth.saved.records[0].address, [7; 6]);
-    let id = remaining.current.devices[0].id;
-    remaining.adapter_changed(Ok("hci0".into()));
-    remaining.start_discovery().unwrap();
-    remaining.stop_discovery().unwrap();
-    remaining.start(Transport::Usb).unwrap();
-    remaining.stop().unwrap();
-    remaining.adapter_changed(Ok("hci0".into()));
-    remaining.reconnect(id).unwrap();
-    remaining.disconnect().unwrap();
-    remaining.forget(id).unwrap();
+    service.forget(last).await.unwrap();
+    assert!(service.reconnect(last).is_err());
+    assert!(service.connect(last).is_err());
+    restarted.shutdown();
+
+    let remaining = Daemon::restart(&dir);
+    let service = &remaining.service;
+    let snapshot = service.get_snapshot().0;
+    assert_eq!(snapshot.devices.len(), 1);
+    assert_eq!(remaining.state().bluetooth.saved.records[0].address, [7; 6]);
+    let id = snapshot.devices[0].id;
+    remaining.state().adapter_changed(Ok("hci0".into()));
+    service.start_discovery().unwrap();
+    service.stop_discovery().unwrap();
+    service.start_simulation(Transport::Usb).unwrap();
+    service.stop_simulation().unwrap();
+    remaining.state().adapter_changed(Ok("hci0".into()));
+    service.reconnect(id).unwrap();
+    service.disconnect().await.unwrap();
+    service.forget(id).await.unwrap();
+    remaining.shutdown();
     assert!(restored_snapshot(&dir).devices.is_empty());
     fs::write(&file, "auto 07:07:07:07:07:07\ninvalid").unwrap();
     assert!(restored_snapshot(&dir).devices.is_empty());

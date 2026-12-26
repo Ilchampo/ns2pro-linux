@@ -125,6 +125,16 @@ addresses and a manual or automatic flag. The daemon writes it with mode
 of logs and bug reports. If the daemon cannot locate or load preferences at
 startup, it uses memory only. Replay-only processes skip this file.
 
+One background thread writes preferences in order. While it writes, the
+daemon can still process input, switch to USB and answer snapshot requests.
+The queue holds at most two additional snapshots. When full, it replaces the
+oldest automatic save with the newer decision. Shutdown drains the queue.
+
+**Disconnect** stops input immediately. **Forget** keeps the controller
+visible until the write succeeds. Both commands wait for their own result.
+While either save is pending, the daemon reports Busy for conflicting actions
+such as reconnecting or forgetting another controller.
+
 If a write fails, the last valid file stays intact. The daemon keeps the
 selection in memory and retries once the next Bluetooth session delivers
 valid input and gamepad output. **Disconnect** still stops recovery in memory
