@@ -2,6 +2,8 @@ use super::*;
 use ns2pro_dbus::{Active, Availability, Device, PATH, SERVICE, ServiceError, Source};
 use zbus::object_server::SignalEmitter;
 
+mod diagnostics;
+
 #[test]
 fn replay_permission_errors_explain_how_to_restore_normal_replay() {
     let denied = || ServiceError::PermissionDenied("private diagnostic".into());
@@ -277,7 +279,7 @@ async fn exercise() {
     window.present();
     assert!(!view.scan.is_sensitive());
     assert_eq!(view.status.text(), "Service offline");
-    let watch = glib::spawn_future_local(manager.clone().watch());
+    manager.watch(&window, DIAGNOSTIC_TIMEOUT);
     until(|| view.scan.is_sensitive()).await;
     assert!(view.scan.mnemonic_activate(false));
     until(|| manager.state.borrow().discovering && !manager.pending.get()).await;
@@ -350,7 +352,6 @@ async fn exercise() {
             format!("Battery 9/9  ·  {source}  ·  Not charging")
         );
     }
-    watch.abort();
     window.close();
 
     // A newly opened window must restore the held press from GetSnapshot
@@ -359,7 +360,7 @@ async fn exercise() {
     let manager = Manager::new(&window);
     let view = &manager.view;
     window.present();
-    let watch = glib::spawn_future_local(manager.clone().watch());
+    manager.watch(&window, DIAGNOSTIC_TIMEOUT);
     until(|| manager.proxy.borrow().is_some()).await;
     assert_eq!(*manager.state.borrow(), current);
     assert_eq!(view.tester.held.text(), "A");
@@ -372,7 +373,6 @@ async fn exercise() {
     assert_eq!(view.tester.held.text(), "Released");
     assert_eq!(view.tester.last.text(), "Last press  —");
     assert!(!view.source.text().contains("SIMULATED"));
-    watch.abort();
     window.close();
 }
 

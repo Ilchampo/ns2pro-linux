@@ -10,10 +10,13 @@ use std::{
     time::Duration,
 };
 
+use futures_lite::future;
 use gtk::{glib, prelude::*};
 use model::{Action, Controls};
-use ns2pro_dbus::{ControllerProxy, Snapshot, Subscription, Transport};
+use ns2pro_dbus::{ClientError, ControllerProxy, ServiceError, Snapshot, Subscription, Transport};
 use view::View;
+
+const DIAGNOSTIC_TIMEOUT: Duration = Duration::from_millis(500);
 
 fn main() -> glib::ExitCode {
     let app = gtk::Application::builder()
@@ -31,11 +34,7 @@ fn main() -> glib::ExitCode {
             .default_width(610)
             .build();
         let manager = Manager::new(&window);
-        let task = glib::spawn_future_local(manager.watch());
-        window.connect_close_request(move |_| {
-            task.abort();
-            glib::Propagation::Proceed
-        });
+        manager.watch(&window, DIAGNOSTIC_TIMEOUT);
         window.present();
     });
     app.run()
@@ -149,13 +148,48 @@ impl Manager {
         self.render();
     }
 
-    async fn observed(&self, snapshot: Snapshot, proxy: &ControllerProxy<'_>) {
-        // A background probe can fail with only a revision change. Keep
-        // diagnostic text cached across ordinary input and power updates.
-        if model::input_only(&self.state.borrow(), &snapshot) {
-            self.update(snapshot);
+    fn update_devices(&self, snapshot: Snapshot) {
+        self.view.usb_issue.set(None);
+        self.view.bluetooth_issue.set(None);
+        self.update(snapshot);
+    }
+
+    async fn lookup<T>(
+        &self,
+        enabled: bool,
+        request: impl Future<Output = Result<Option<T>, ServiceError>>,
+        target: &Cell<Option<T>>,
+    ) {
+        if !enabled {
             return;
         }
+        if let Ok(Some(issue)) = request.await {
+            target.set(Some(issue));
+            self.render();
+        }
+    }
+
+    async fn next_device_state(
+        &self,
+        subscription: &mut Subscription,
+    ) -> Result<Snapshot, ClientError> {
+        loop {
+            let snapshot = subscription.next_change().await?;
+            // A revision alone can signal a failed background probe. Only
+            // ordinary control and power changes keep the current lookups.
+            if !model::input_only(&self.state.borrow(), &snapshot) {
+                return Ok(snapshot);
+            }
+            self.update(snapshot);
+        }
+    }
+
+    async fn observe(
+        &self,
+        snapshot: Snapshot,
+        subscription: &mut Subscription,
+        diagnostic_timeout: Duration,
+    ) -> Result<Snapshot, ClientError> {
         let live = snapshot.source == ns2pro_dbus::Source::Live;
         let active = snapshot.active.as_ref().map(|a| a.transport);
         let detected = |transport| snapshot.devices.iter().any(|d| d.transport == transport);
@@ -168,32 +202,40 @@ impl Manager {
             && !snapshot.discovering
             && (snapshot.bluetooth != ns2pro_dbus::Availability::Ready
                 || detected(Transport::Bluetooth));
-        self.view.usb_issue.set(None);
-        self.view.bluetooth_issue.set(None);
-        self.update(snapshot);
-        if query_usb {
-            let issue =
-                glib::future_with_timeout(Duration::from_millis(500), proxy.get_usb_issue())
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .flatten();
-            self.view.usb_issue.set(issue);
-            self.render();
-        }
-        if query_bluetooth {
-            let issue =
-                glib::future_with_timeout(Duration::from_millis(500), proxy.get_bluetooth_issue())
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .flatten();
-            self.view.bluetooth_issue.set(issue);
-            self.render();
-        }
+        self.update_devices(snapshot);
+
+        let proxy = subscription.commands().clone();
+        let diagnostics = async {
+            let requests = future::zip(
+                self.lookup(query_usb, proxy.get_usb_issue(), &self.view.usb_issue),
+                self.lookup(
+                    query_bluetooth,
+                    proxy.get_bluetooth_issue(),
+                    &self.view.bluetooth_issue,
+                ),
+            );
+            let _ = glib::future_with_timeout(diagnostic_timeout, requests).await;
+            // Finishing diagnostics must never interrupt the subscription.
+            future::pending().await
+        };
+        // Poll changes first. A new device state, owner loss or window close
+        // drops both lookups before their replies can affect another session.
+        future::or(self.next_device_state(subscription), diagnostics).await
     }
 
-    async fn watch(self: Rc<Self>) {
+    fn watch(self: &Rc<Self>, window: &gtk::ApplicationWindow, diagnostic_timeout: Duration) {
+        let task = glib::spawn_future_local(self.clone().subscribe(diagnostic_timeout));
+        // An aborted GLib handle still owns its source until the handle drops.
+        let task = Cell::new(Some(task));
+        window.connect_close_request(move |_| {
+            if let Some(task) = task.take() {
+                task.abort();
+            }
+            glib::Propagation::Proceed
+        });
+    }
+
+    async fn subscribe(self: Rc<Self>, diagnostic_timeout: Duration) {
         let mut first_open = true;
         loop {
             let open = async {
@@ -214,16 +256,19 @@ impl Manager {
                 glib::future_with_timeout(Duration::from_secs(5), open).await
             {
                 self.proxy.replace(Some(subscription.commands().clone()));
-                self.observed(initial, subscription.commands()).await;
-                while let Ok(snapshot) = subscription.next_change().await {
-                    self.observed(snapshot, subscription.commands()).await;
+                let mut state = initial;
+                while let Ok(next) = self
+                    .observe(state, &mut subscription, diagnostic_timeout)
+                    .await
+                {
+                    state = next;
                 }
                 // Invalidate commands and device handles before trying another owner.
                 self.generation.set(self.generation.get() + 1);
                 self.proxy.replace(None);
                 self.pending.set(false);
                 self.error.set(None);
-                self.update(Snapshot::default());
+                self.update_devices(Snapshot::default());
             }
             glib::timeout_future(Duration::from_secs(2)).await;
         }
