@@ -56,6 +56,7 @@ pub struct Discovery {
     scan: Option<Scan>,
     attempt: Option<gatt::Attempt>,
     saved: saved::Saved,
+    writer: saved::Writer,
     retry: Option<recovery::Retry>,
     retries: usize,
     ready_since: Option<Instant>,
@@ -73,6 +74,7 @@ impl Default for Discovery {
             scan: None,
             attempt: None,
             saved: Default::default(),
+            writer: Default::default(),
             retry: None,
             retries: 0,
             ready_since: None,
@@ -87,8 +89,12 @@ impl Default for Discovery {
 }
 
 impl Discovery {
-    pub fn disarm(&mut self) -> std::io::Result<()> {
-        self.saved.disarm()
+    pub fn saving_preferences(&self) -> bool {
+        self.writer.command_pending
+    }
+
+    pub fn close_writer(&self) {
+        self.writer.close();
     }
 
     pub fn issue(&self) -> Option<Issue> {

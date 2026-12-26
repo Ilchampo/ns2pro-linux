@@ -33,12 +33,6 @@ impl Playback {
         self.bluetooth.wake.notify_one();
     }
 
-    pub(super) fn disable_recovery(&mut self) {
-        if self.bluetooth.saved.disarm().is_err() {
-            eprintln!("ns2pro-daemon: could not persist manual Bluetooth mode");
-        }
-    }
-
     pub(super) fn cancel_retry(&mut self) -> bool {
         let Some(retry) = self.bluetooth.retry.take() else {
             return false;

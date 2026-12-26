@@ -1,11 +1,19 @@
 //! Local reconnect preferences only. BlueZ owns bonds and trust settings.
-use super::{Candidate, Device, Playback, ServiceError, Transport};
+mod writer;
+
+use super::{Candidate, Device, Discovery, Playback, ServiceError, Transport};
 use std::{
     env, fs,
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::PathBuf,
+    sync::{Arc, Mutex},
+    thread::JoinHandle,
 };
+pub(crate) use writer::Completion;
+#[cfg(test)]
+pub(super) use writer::flush;
+pub(super) use writer::{Writer, start_writer};
 
 pub(crate) fn directory() -> Option<PathBuf> {
     env::var_os("XDG_STATE_HOME")
@@ -25,8 +33,6 @@ pub(super) struct Saved {
     pub records: Vec<Candidate>,
     pub automatic: Option<u64>,
     directory: Option<PathBuf>,
-    // Retry the current preferences, never a snapshot of an older choice.
-    needs_save: bool,
 }
 
 const FILE: &str = "bluetooth";
@@ -65,12 +71,6 @@ impl Saved {
         Ok(saved)
     }
 
-    fn store(&mut self) -> io::Result<()> {
-        let result = self.write_atomic();
-        self.needs_save = result.is_err();
-        result
-    }
-
     fn write_atomic(&self) -> io::Result<()> {
         let Some(dir) = &self.directory else {
             return Ok(());
@@ -102,29 +102,49 @@ impl Saved {
         }
         result
     }
+}
 
-    pub fn remember(&mut self, candidate: Candidate) {
-        if self.automatic == Some(candidate.id) && !self.needs_save {
+// Restoration runs before the service becomes available. Only live daemons
+// with usable storage need a writer.
+pub(crate) fn start(state: &Arc<Mutex<Playback>>) -> io::Result<Option<JoinHandle<()>>> {
+    if state.lock().unwrap().bluetooth.saved.directory.is_none() {
+        return Ok(None);
+    }
+    start_writer(state, Saved::write_atomic).map(Some)
+}
+
+impl Discovery {
+    pub(super) fn remember(&mut self, candidate: Candidate) {
+        if self.saved.automatic == Some(candidate.id) && !self.writer.needs_save {
             return;
         }
-        self.automatic = Some(candidate.id);
-        if !self.records.iter().any(|r| r.id == candidate.id) {
-            self.records.push(candidate);
+        self.saved.automatic = Some(candidate.id);
+        if !self.saved.records.iter().any(|r| r.id == candidate.id) {
+            self.saved.records.push(candidate);
         }
-        if self.store().is_err() {
-            eprintln!("ns2pro-daemon: could not save Bluetooth preference");
-        }
+        self.writer.save(&self.saved);
     }
 
-    pub fn disarm(&mut self) -> io::Result<()> {
-        if self.automatic.take().is_some() || self.needs_save {
-            self.store()?;
+    fn set_manual(&mut self) -> bool {
+        self.saved.automatic.take().is_some() || self.writer.needs_save
+    }
+
+    pub fn disarm(&mut self) -> Result<Completion, ServiceError> {
+        if self.set_manual() {
+            self.writer.disconnect(&self.saved)
+        } else {
+            Ok(Completion::default())
         }
-        Ok(())
     }
 }
 
 impl Playback {
+    pub(super) fn disable_recovery(&mut self) {
+        if self.bluetooth.set_manual() {
+            self.bluetooth.writer.save(&self.bluetooth.saved);
+        }
+    }
+
     pub(crate) fn restore_bluetooth(&mut self, path: Option<PathBuf>) {
         let Some(dir) = path else { return };
         match Saved::load(dir, &mut self.bluetooth.next) {
@@ -175,21 +195,25 @@ impl Playback {
         self.connect_bluetooth(id)
     }
 
-    pub(crate) fn forget(&mut self, id: u64) -> Result<(), ServiceError> {
+    pub(crate) fn forget(&mut self, id: u64) -> Result<Completion, ServiceError> {
         self.require_saved(id)?;
         let mut saved = self.bluetooth.saved.clone();
         saved.records.retain(|r| r.id != id);
         if saved.automatic == Some(id) {
             saved.automatic = None;
         }
-        saved
-            .store()
-            .map_err(|_| ServiceError::Failed("could not forget controller".into()))?;
+        if self.bluetooth.writer.enabled() {
+            return self.bluetooth.writer.forget(saved, id);
+        }
+        self.finish_forget(id, saved);
+        Ok(Completion::default())
+    }
+
+    fn finish_forget(&mut self, id: u64, saved: Saved) {
         self.bluetooth.saved = saved;
         self.bluetooth.candidates.retain(|c| c.id != id);
         self.current.devices.retain(|d| d.id != id);
         self.bluetooth.failure = None;
         self.notify();
-        Ok(())
     }
 }

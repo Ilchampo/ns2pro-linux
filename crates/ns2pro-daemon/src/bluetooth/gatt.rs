@@ -158,7 +158,7 @@ impl Playback {
         }
         if self.bluetooth.ready_since.is_none() {
             self.bluetooth.ready_since = Some(Instant::now());
-            self.bluetooth.saved.remember(Candidate {
+            self.bluetooth.remember(Candidate {
                 id: attempt.id,
                 address: attempt.address,
             });
