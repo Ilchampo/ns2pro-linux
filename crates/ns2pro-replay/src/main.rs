@@ -31,10 +31,10 @@ fn print_step(step: &str, controller: &Controller) {
         "up"
     };
     let stick = report.left_stick;
-    let battery = report.power.level.map_or_else(
-        || "unknown".to_owned(),
-        |level| format!("{}/{}", level.remaining(), level.capacity()),
-    );
+    let battery = report
+        .power
+        .level
+        .map_or_else(|| "unknown".to_owned(), |level| level.to_string());
     println!(
         "  {step} -> {status} A={a} left=({},{}) battery={battery}",
         stick.x, stick.y

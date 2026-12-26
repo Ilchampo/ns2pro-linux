@@ -97,6 +97,12 @@ impl BatteryLevel {
     }
 }
 
+impl std::fmt::Display for BatteryLevel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.remaining, self.capacity)
+    }
+}
+
 /// Each reading is independently optional. External power can be present
 /// even when the battery has finished charging.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

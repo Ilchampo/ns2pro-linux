@@ -161,3 +161,45 @@ readings. Incompatible changes require a new interface version.
   external power and charging. Each power field is independently optional.
   Connecting and disconnected states have neutral controls and no power data.
   Button and D-pad codes are fixed by the explicit values in `src/state.rs`.
+
+## Power monitor
+
+Use `Input::battery_level()` to check the optional v1 tuple. A missing
+level gives `Ok(None)`. Zero capacity or a reading above capacity gives
+`Err(InvalidBatteryLevel)`. A known empty battery such as `0/9` is valid.
+Keep the original units. Voltage alone cannot establish a percentage.
+
+Run the read-only monitor from the workspace in the daemon's desktop session.
+It connects to an existing owner without starting the daemon. It prints
+elapsed time and changes in source, connection and power, omitting device
+identifiers and controls. On service loss or a missed update it reports
+unavailable power and retries. Stop with Ctrl+C.
+
+```sh
+cargo run --locked -p ns2pro-dbus --example watch-power
+```
+
+For automation, build once and check the executable's exit status.
+
+```sh
+cargo build --locked -p ns2pro-dbus --example watch-power
+target/debug/examples/watch-power --once
+```
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Connected `LIVE` controller with at least one reported power field and a valid level if present. A voltage-only reading can succeed with `level=unknown`. |
+| `1` | No usable live reading. The service or bus is unavailable, the controller is connecting or disconnected, the source is `DEMO`, all power fields are absent, or the level is invalid. |
+| `2` | Invalid arguments. Only `--once` or no arguments are supported. |
+
+Single-read mode prints one summary and exits without retrying. Check the
+specific field needed for each observation. For example, `external=yes`
+and `charging=no` can occur together. A successful read alone cannot verify
+the accuracy of the physical controller's battery gauge.
+
+After building the example, exercise its exit codes against a private bus.
+
+```sh
+WATCH_POWER="$PWD/target/debug/examples/watch-power" \
+  cargo test --locked -p ns2pro-dbus --test session -- --ignored
+```

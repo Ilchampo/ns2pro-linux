@@ -132,6 +132,11 @@ battery change, disconnect and reconnect. Closing the window leaves the daemon
 running. If the service stops, the window clears its readings and retries
 automatically.
 
+The battery display keeps the controller's native units and shows the power
+source separately from charging. A full controller can stay on external
+power after charging stops. For a read-only terminal view and automated
+single readings, see [watch-power](crates/ns2pro-dbus#power-monitor).
+
 For live USB, use a USB-C data cable. The daemon tries to connect on
 startup or attachment. **Detected** means it found the controller.
 **Ready** requires valid input and a working output path. Use **Disconnect**
