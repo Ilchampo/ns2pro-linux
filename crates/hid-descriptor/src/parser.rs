@@ -1,6 +1,6 @@
 //! Syntactic parsing of a descriptor byte stream
 
-use crate::{ItemType, LongItem, RawItem, ShortItem};
+use crate::{ItemType, LongItem, RawItem, ShortItem, item::SHORT_ITEM_WIDTHS};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ParseError {
@@ -92,8 +92,7 @@ impl<'a> Iterator for ItemIter<'a> {
             return Some(self.parse_long(start));
         }
 
-        // In HID's size code, binary 11 means four bytes rather than three.
-        let size = [0, 1, 2, 4][usize::from(prefix & 0b11)];
+        let size = SHORT_ITEM_WIDTHS[usize::from(prefix & 0b11)];
 
         if self.remaining() < size {
             let remaining = self.remaining();
