@@ -25,6 +25,12 @@ def check_idle():
     wait_for("Battery unavailable")
     report = subprocess.check_output(["ns2pro-daemon", "--diagnostics"], text=True)
     assert "active=disconnected" in report and "source=Live" in report, report
+    # The separate monitor must see the installed daemon and reject stale readings.
+    sample = subprocess.run(
+        ["./watch-power", "--once"], capture_output=True, text=True, timeout=10
+    )
+    assert sample.returncode == 1 and not sample.stderr, sample
+    assert sample.stdout.strip().partition(" ")[2] == "LIVE disconnected power=unavailable", sample
 
 
 assert os.getuid() != 0
