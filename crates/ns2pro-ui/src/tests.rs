@@ -81,10 +81,11 @@ fn missing_invalid_empty_and_stale_battery_readings_are_distinct() {
         );
     }
     state.input.level = Some((0, 9));
+    assert_eq!(model::battery(&state).1, 0.0);
     state.input.charging = Some(true);
     assert_eq!(
-        model::battery(&state),
-        ("Battery 0/9  ·  External power  ·  Charging".into(), 0.0)
+        model::battery(&state).0,
+        "Battery 0/9  ·  External power  ·  Charging"
     );
     state.input.level = Some((6, 9));
     state.input.charging = Some(false);
@@ -332,7 +333,7 @@ async fn exercise() {
     assert_eq!(view.tester.held.text(), "A");
     let current = manager.state.borrow().clone();
 
-    // A full pad can stop charging while still on external power.
+    // ILC-24: a full pad can stop charging while still on external power.
     // Changing only this flag must update the displayed source.
     let mut full = current.clone();
     full.input.level = Some((9, 9));
