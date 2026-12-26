@@ -86,7 +86,7 @@ fn hats_include_diagonals_and_sticks_point_down_for_positive_y() {
 fn only_confirmed_missing_native_input_enables_live_output() {
     for native in [None, Some(true), Some(false)] {
         let mut state = held();
-        let mut output = Gamepad::new(true);
+        let mut output = Gamepad::new(Mode::Live);
         let log = Log::default();
         for probe in [None, Some(true)] {
             output
@@ -121,11 +121,20 @@ fn only_confirmed_missing_native_input_enables_live_output() {
 }
 
 #[test]
+fn replay_modes_never_create_a_gamepad_for_live_input() {
+    for mode in [Mode::ReplayOnly, Mode::ReplayUinput] {
+        Gamepad::new(mode)
+            .update_with(&held(), Some(false), || panic!("unexpected live output"))
+            .unwrap();
+    }
+}
+
+#[test]
 fn replay_is_opt_in_and_releases_once_on_disconnect_and_timeout() {
     for &transport in Transport::ALL {
         let log = Log::default();
-        let mut normal = Gamepad::new(false);
-        let mut output = Gamepad::new(true);
+        let mut silent = [Mode::Live, Mode::ReplayOnly].map(Gamepad::new);
+        let mut output = Gamepad::new(Mode::ReplayUinput);
         let mut opens = 0;
         ns2pro_replay::replay(transport.into(), |_, controller| {
             let mut state = Snapshot {
@@ -133,11 +142,13 @@ fn replay_is_opt_in_and_releases_once_on_disconnect_and_timeout() {
                 ..Snapshot::default()
             };
             state.update_controller(controller, None);
-            normal
-                .update_with(&state, Some(false), || {
-                    panic!("ordinary replay opened uinput")
-                })
-                .unwrap();
+            for gamepad in &mut silent {
+                gamepad
+                    .update_with(&state, Some(false), || {
+                        panic!("ordinary replay opened uinput")
+                    })
+                    .unwrap();
+            }
             output
                 .update_with(&state, None, || {
                     opens += 1;
@@ -169,7 +180,7 @@ fn replay_is_opt_in_and_releases_once_on_disconnect_and_timeout() {
 #[test]
 fn drop_releases_even_if_shutdown_was_interrupted() {
     let log = Log::default();
-    let mut output = Gamepad::new(false);
+    let mut output = Gamepad::new(Mode::Live);
     output
         .update_with(&held(), Some(false), || record(&log))
         .unwrap();
@@ -183,7 +194,7 @@ fn drop_releases_even_if_shutdown_was_interrupted() {
 
 #[test]
 fn partial_write_attempts_full_reset_and_closes_even_if_reset_fails() {
-    let mut output = Gamepad::new(false);
+    let mut output = Gamepad::new(Mode::Live);
     let log = Log::default();
     let error = output
         .update_with(&held(), Some(false), || {
@@ -204,7 +215,7 @@ fn partial_write_attempts_full_reset_and_closes_even_if_reset_fails() {
 
 #[test]
 fn handoff_reuses_the_pad_and_requires_release_before_a_second_press() {
-    let mut output = Gamepad::new(false);
+    let mut output = Gamepad::new(Mode::Live);
     let log = Log::default();
     let mut state = held();
     state.input.dpad = DPad::Up;

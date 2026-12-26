@@ -323,7 +323,7 @@ fn unknown_native_access_and_cancellation_never_enable_fallback() {
 fn service() -> (Playback, async_channel::Receiver<Snapshot>) {
     let (updates, changes) = async_channel::bounded(32);
     let (ticks, _) = async_channel::bounded(1);
-    (Playback::new(updates, ticks, false), changes)
+    (Playback::new(updates, ticks, crate::Mode::Live), changes)
 }
 
 #[test]

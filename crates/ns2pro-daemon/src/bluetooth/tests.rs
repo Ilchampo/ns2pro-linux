@@ -11,7 +11,10 @@ fn found(n: u8) -> Event {
 fn service() -> (Mutex<Playback>, Receiver<Snapshot>) {
     let (updates, changes) = async_channel::bounded(32);
     let (ticks, _) = async_channel::bounded(1);
-    (Mutex::new(Playback::new(updates, ticks, false)), changes)
+    (
+        Mutex::new(Playback::new(updates, ticks, crate::Mode::Live)),
+        changes,
+    )
 }
 
 #[test]

@@ -120,7 +120,7 @@ fn state_directory(name: &str) -> PathBuf {
 fn restore(dir: &Path) -> (Playback, Receiver<Snapshot>) {
     let (updates, changes) = async_channel::bounded(32);
     let (ticks, _) = async_channel::bounded(1);
-    let mut s = Playback::new(updates, ticks, false);
+    let mut s = Playback::new(updates, ticks, crate::Mode::Live);
     s.restore_bluetooth(Some(dir.to_owned()));
     (s, changes)
 }
