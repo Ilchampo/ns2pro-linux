@@ -94,6 +94,10 @@ jobs:
               desktop-file-utils udev
             useradd -m -u "$(stat -c %u /src)" builder
             runuser -u builder -- ./packaging/build-deb
+            runuser -u builder -- cargo build --locked --release -p ns2pro-dbus --example watch-power
+            cd target/preview
+            runuser -u builder -- install -s ../release/examples/watch-power watch-power
+            sha256sum watch-power > watch-power.sha256
           '
 
       - name: Test install, demos, removal, reinstall and purge on a fresh runtime
@@ -102,7 +106,7 @@ jobs:
             -v "$PWD/packaging/test-desktop.py:/test-desktop.py:ro" \
             -v "$PWD/packaging/check-package:/check-package:ro" \
             -e GITHUB_SHA debian:13-slim bash -ec '
-              sha256sum -c *.deb.sha256
+              sha256sum -c *.deb.sha256 watch-power.sha256
               test "$(dpkg-deb -f ./*.deb X-Source-Revision)" = "$GITHUB_SHA"
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
@@ -130,4 +134,6 @@ jobs:
           path: |
             target/preview/*.deb
             target/preview/*.deb.sha256
+            target/preview/watch-power
+            target/preview/watch-power.sha256
           if-no-files-found: error

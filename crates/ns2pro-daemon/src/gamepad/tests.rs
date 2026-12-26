@@ -10,6 +10,11 @@ impl Gamepad {
         self.pad = Some(Pad::new(write));
     }
 
+    fn update_existing_pad(&mut self, state: &Snapshot) {
+        self.update_with(state, Some(false), || panic!("created a second pad"))
+            .unwrap();
+    }
+
     pub(crate) fn record_writes(&mut self) -> Log {
         let log = Log::default();
         self.install_writer(record(&log).unwrap());
@@ -304,20 +309,15 @@ fn handoff_reuses_the_pad_and_requires_release_before_a_second_press() {
     output.handoff();
     state.active.as_mut().unwrap().transport = Transport::Bluetooth;
     state.input.left = (0, 0);
-    let mut send = |state: &Snapshot| {
-        output
-            .update_with(state, Some(false), || panic!("second pad"))
-            .unwrap()
-    };
-    send(&state);
-    send(&state);
+    output.update_existing_pad(&state);
+    output.update_existing_pad(&state);
     assert_eq!(log.lock().unwrap().len(), 2);
     state.input.pressed.clear();
     state.input.dpad = DPad::Neutral;
-    send(&state);
+    output.update_existing_pad(&state);
     state.input.pressed.push(Button::A);
     state.input.dpad = DPad::Up;
-    send(&state);
+    output.update_existing_pad(&state);
     let frames = log.lock().unwrap();
     assert_eq!(frames.len(), 3);
     assert_eq!(
@@ -335,4 +335,45 @@ fn handoff_reuses_the_pad_and_requires_release_before_a_second_press() {
             *AbsoluteAxisEvent::new(Axis::ABS_HAT0Y, -1)
         ]
     );
+}
+
+#[test]
+fn held_press_survives_round_trip_without_retriggering_or_leaking_a_pad() {
+    for &start in Transport::ALL {
+        let other = match start {
+            Transport::Usb => Transport::Bluetooth,
+            Transport::Bluetooth => Transport::Usb,
+        };
+        let mut output = Gamepad::new(Mode::Live);
+        let mut state = held();
+        state.active.as_mut().unwrap().transport = start;
+        state.input.left = (0, 0);
+        let down = [*KeyEvent::new(Key::BTN_EAST, 1)];
+        let up = [*KeyEvent::new(Key::BTN_EAST, 0)];
+        for _ in 0..10 {
+            let log = Log::default();
+            state.input.pressed.clear();
+            output
+                .update_with(&state, Some(false), || record(&log))
+                .unwrap();
+            state.input.pressed.push(Button::A);
+            output.update_existing_pad(&state);
+            // Switch back before the user releases A. The second handoff
+            // must preserve the suppression even though output is neutral.
+            for transport in [other, start] {
+                output.handoff();
+                state.active.as_mut().unwrap().transport = transport;
+                output.update_existing_pad(&state);
+                output.update_existing_pad(&state);
+                assert_eq!(*log.lock().unwrap(), [down, up]);
+            }
+            state.input.pressed.clear();
+            output.update_existing_pad(&state);
+            state.input.pressed.push(Button::A);
+            output.update_existing_pad(&state);
+            output.update_existing_pad(&Snapshot::default());
+            assert_eq!(*log.lock().unwrap(), [down, up, down, up]);
+            assert_eq!(Arc::strong_count(&log), 1);
+        }
+    }
 }

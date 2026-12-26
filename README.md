@@ -186,15 +186,25 @@ CI also runs the replay above as the unprivileged `nobody` user.
 A separate job builds the preview, checks the checksum and source revision,
 installs it in a fresh Debian container and drives both demos through the
 desktop launcher. It checks removal, reinstalls and repeats both demos,
-then checks purge before uploading the package and checksum. The
+then checks purge. The artifact includes the package and a separate
+`watch-power` monitor built from the same revision, with a checksum for each.
+CI checks the monitor against the installed daemon after both demos. The
 [desktop VM checks](packaging/TESTING.md) also cover a real user session,
 service recovery, upgrades and saved preferences.
 
 ```sh
 cargo fmt --all -- --check
 cargo test --workspace --all-targets --all-features --locked
+cargo build --locked -p ns2pro-dbus --example watch-power
+WATCH_POWER="$PWD/target/debug/examples/watch-power" \
+  cargo test --locked -p ns2pro-dbus --test session -- --ignored
+dbus-run-session -- sh -ec '
+  export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+  cargo test --locked -p ns2pro-daemon --bin ns2pro-daemon -- --ignored
+'
 dbus-run-session -- xvfb-run -a env GTK_A11Y=none GSK_RENDERER=cairo G_DEBUG=fatal-warnings \
   cargo test --locked -p ns2pro-ui -- --ignored
+cargo run --locked -p ns2pro-replay
 cargo test --workspace --doc --all-features --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 ```
