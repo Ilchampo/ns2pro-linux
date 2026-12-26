@@ -208,6 +208,14 @@ impl View {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn guidance(&self, transport: Transport) -> gtk::glib::GString {
+        match transport {
+            Transport::Usb => self.usb.detail.text(),
+            Transport::Bluetooth => self.bluetooth.detail.text(),
+        }
+    }
+
     pub fn set_devices(&self, devices: &[Device], selected: Option<u64>) {
         let names = gtk::StringList::new(&[]);
         for device in devices {

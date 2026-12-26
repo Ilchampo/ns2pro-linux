@@ -8,7 +8,11 @@ publish = false
 description = "GTK 4 connection manager for NS2Pro Linux"
 
 [dependencies]
+futures-lite = "2"
 gtk = { package = "gtk4", version = "0.10", features = ["v4_10"] }
 ns2pro-core = { path = "../ns2pro-core" }
 ns2pro-dbus = { path = "../ns2pro-dbus" }
 zbus = { version = "5", default-features = false, features = ["async-io"] }
+
+[dev-dependencies]
+async-channel = "2"
