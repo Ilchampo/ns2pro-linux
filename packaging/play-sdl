@@ -1,0 +1,49 @@
+#!/bin/bash
+# Count SDL controller edges across all pads so a duplicate path is visible.
+# Suppress device details, mappings, timestamps and individual input events.
+set -euo pipefail
+
+fail() { echo "$*" >&2; exit 1; }
+(( EUID != 0 )) || fail "Use the desktop account."
+[[ $# == 1 && ( $1 == closed || $1 == running ) ]] || fail "Usage: play-sdl closed|running"
+
+check_steam() {
+    # A zombie can retain the Steam process name after the client exits.
+    local observed
+    observed=$(ps -u "$UID" -o stat=,comm= | mawk '
+        $1 !~ /^Z/ && $2 == "steam" && NF == 2 { running = 1 }
+        END { print running ? "running" : "closed" }
+    ') || fail "Cannot check the Steam process."
+    [[ $observed == "$1" ]] || fail "Steam appears $observed. Discard this run and check the client."
+}
+
+check_steam "$1"
+cd /usr/libexec/installed-tests/SDL2 || fail "Install libsdl2-tests."
+[[ -x ./testgamecontroller ]] || fail "Missing SDL test client."
+echo "Steam process $1. Use physical controls only. Escape prints totals."
+if ! ./testgamecontroller 2>&1 | mawk -W interactive '
+    /^INFO: There are [0-9]+ game controller\(s\) attached \([0-9]+ joystick\(s\)\)$/ {
+        print "At launch: controllers=" $4 " joysticks=" substr($8, 2)
+        baseline = 1
+    }
+    /^INFO: Game controller device -?[0-9]+ (added|removed)\.$/ {
+        print "SDL controller " $6
+    }
+    /^INFO: Virtual Controller: / && !virtual {
+        print "SDL test controller detected. Discard this run."
+        virtual = 1
+    }
+    /^INFO: Controller -?[0-9]+ button [^ ]+ pressed$/ { down++ }
+    /^INFO: Controller -?[0-9]+ button [^ ]+ released$/ { up++ }
+    END {
+        if (!baseline) {
+            print "Missing SDL baseline."
+            exit 1
+        }
+        printf "All SDL buttons: presses=%d releases=%d\n", down, up
+        if (virtual) exit 1
+    }
+'; then
+    fail "Invalid SDL run. Check the desktop, SDL version and test conditions."
+fi
+check_steam "$1"
