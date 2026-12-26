@@ -90,6 +90,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+
     match async_io::block_on(run(mode)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
@@ -104,9 +105,11 @@ async fn run(mode: Mode) -> Result<(), &'static str> {
     let signals = Signals::new([Signal::Term, Signal::Int]).map_err(|_| "cannot watch signals")?;
     let (updates, changes) = async_channel::bounded(32);
     let (ticks, timers) = async_channel::bounded(1);
+
     let mut workers = Workers::prepare(mode, updates, ticks)?;
     let bus = claim_service(workers.state.clone()).await?;
     let result = serve(&bus, &mut workers, signals, changes, timers).await;
+
     // Keep the name through cleanup, including partial device startup.
     workers.shutdown()?;
     result?;
@@ -147,6 +150,7 @@ async fn serve(
         .map_err(|_| "cannot watch service ownership")?;
 
     workers.start_devices()?;
+
     // Keep all bus I/O outside the state lock. A pending signal write must
     // never prevent a timer from advancing the authoritative snapshot.
     let play = async {
@@ -156,6 +160,7 @@ async fn serve(
         }
         Err("playback stopped unexpectedly")
     };
+
     let publish = async {
         while let Ok(snapshot) = changes.recv().await {
             Service::state_changed(&emitter, &snapshot)
@@ -164,6 +169,7 @@ async fn serve(
         }
         Ok(())
     };
+
     let shutdown = async {
         signals
             .next()
@@ -171,14 +177,17 @@ async fn serve(
             .ok_or("signal stream closed")?
             .map_err(|_| "signal error")?;
         workers.request_shutdown();
+
         // Closing the queue lets publish finish after the neutral snapshot.
         Timer::after(Duration::from_secs(2)).await;
         Err("timed out flushing state")
     };
+
     let disconnected = async {
         lost.next().await;
         Err("lost session bus ownership")
     };
+
     future::or(
         future::or(shutdown, disconnected),
         future::or(play, publish),

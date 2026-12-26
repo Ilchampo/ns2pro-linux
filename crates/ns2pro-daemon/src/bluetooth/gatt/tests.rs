@@ -12,9 +12,11 @@ struct Trace {
     released: bool,
     closed: bool,
 }
+
 type Log = Rc<RefCell<Trace>>;
 
 struct Lease(Log);
+
 impl Drop for Lease {
     fn drop(&mut self) {
         self.0.borrow_mut().released = true;
@@ -46,31 +48,37 @@ impl Link for Script {
     async fn open(&mut self, attempt: &Attempt) -> Result<Lost, Fault> {
         assert_eq!(attempt.address, [7; 6]);
         assert_eq!(attempt.adapter, "hci0");
+
         let loss = self.loss.clone();
         Ok(Box::pin(async move { loss.notified().await }))
     }
+
     async fn connect(&mut self) -> Result<(), Fault> {
         if self.scenario == Scenario::Timeout {
             return std::future::pending().await;
         }
         Ok(())
     }
+
     async fn resolve(&mut self) -> Result<(), Fault> {
         if self.scenario == Scenario::Unresolved {
             return std::future::pending().await;
         }
         Ok(())
     }
+
     async fn channels(&mut self) -> Result<&'static str, Fault> {
         if self.scenario == Scenario::NoInput {
             return Err(Fault::Missing);
         }
         Ok(self.uuid)
     }
+
     async fn subscribe(&self) -> Result<Notifications, Fault> {
         if self.scenario == Scenario::Denied {
             return Err(Fault::Denied);
         }
+
         self.log.borrow_mut().subscribed = true;
         let lease = Lease(self.log.clone());
         Ok(Box::pin(self.data.clone().map(move |bytes| {
@@ -78,8 +86,10 @@ impl Link for Script {
             bytes
         })))
     }
+
     async fn write(&self, command: &[u8]) -> Result<(), Fault> {
         self.log.borrow_mut().writes.push(command.to_vec());
+
         match self.scenario {
             Scenario::RejectedWrite => Err(Fault::Denied),
             Scenario::LostDuringSetup => {
@@ -89,12 +99,14 @@ impl Link for Script {
             _ => Ok(()),
         }
     }
+
     fn native(&self) -> Result<bool, Fault> {
         if self.scenario == Scenario::NativeDenied {
             return Err(Fault::Denied);
         }
         Ok(true) // Tests must never open uinput.
     }
+
     async fn close(&mut self) -> Result<(), Fault> {
         let mut log = self.log.borrow_mut();
         assert_eq!(log.subscribed, log.released);
@@ -108,6 +120,7 @@ fn connecting() -> (Mutex<Playback>, Attempt, Receiver<Snapshot>) {
     let (updates, changes) = async_channel::bounded(32);
     let (ticks, _) = async_channel::bounded(1);
     let mut state = Playback::new(updates, ticks, crate::Mode::Live);
+
     state.adapter_changed(Ok("hci0".into()));
     state.start_discovery().unwrap();
     let token = state.bluetooth.scan.as_ref().unwrap().token;
@@ -115,6 +128,7 @@ fn connecting() -> (Mutex<Playback>, Attempt, Receiver<Snapshot>) {
         token,
         ScanEvent::Advertisement([7; 6], COMPANY, vec![1, 0, 3, 0x7e, 5, 0x69, 0x20]),
     );
+
     let id = state.current.devices[0].id;
     state.connect(id).unwrap(); // Select
     assert!(state.current.active.is_none());
@@ -122,6 +136,7 @@ fn connecting() -> (Mutex<Playback>, Attempt, Receiver<Snapshot>) {
     assert!(!state.current.active.as_ref().unwrap().connected);
     assert!(state.start(Transport::Usb).is_err());
     assert!(state.start_discovery().is_err());
+
     let attempt = state.bluetooth.attempt.clone().unwrap();
     while changes.try_recv().is_ok() {}
     (Mutex::new(state), attempt, changes)
@@ -130,6 +145,7 @@ fn connecting() -> (Mutex<Playback>, Attempt, Receiver<Snapshot>) {
 fn script(scenario: Scenario) -> (Script, Sender<Vec<u8>>, Log) {
     let (send, data) = async_channel::unbounded();
     let log = Log::default();
+
     (
         Script {
             scenario,
@@ -148,6 +164,7 @@ fn packet(uuid: &str, name: &str) -> Vec<u8> {
         .into_iter()
         .find(|c| c.characteristic == uuid && c.name.ends_with(name))
         .unwrap();
+
     assert_eq!(
         ns2pro_protocol::decode_usb(&case.usb).unwrap(),
         ns2pro_protocol::decode_ble(uuid, &case.notification).unwrap()
@@ -159,6 +176,7 @@ fn packet(uuid: &str, name: &str) -> Vec<u8> {
 async fn first_value_is_not_ready_then_buttons_sticks_and_power_reach_snapshots() {
     let (state, attempt, changes) = connecting();
     let (link, send, log) = script(Scenario::Stream);
+
     let check = async {
         send.try_send(packet(PRO_UUID, "idle")).unwrap();
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -173,30 +191,36 @@ async fn first_value_is_not_ready_then_buttons_sticks_and_power_reach_snapshots(
                 .unwrap()
                 .connected
         );
+
         send.try_send(packet(PRO_UUID, "button-A")).unwrap();
         let held = changes.recv().await.unwrap();
         assert_eq!(held.active.unwrap().device_id, Some(attempt.id));
         assert_eq!(held.input.pressed, [Button::A]);
         assert_eq!(held.input.level, Some((6, 9)));
+
         send.try_send(packet(PRO_UUID, "asymmetric")).unwrap();
         let moved = changes.recv().await.unwrap();
         assert_eq!(moved.input.left, (-1757, 700));
         assert_eq!(moved.input.right, (391, -428));
+
         send.try_send(packet(PRO_UUID, "charging")).unwrap();
         let charging = changes.recv().await.unwrap();
         assert_eq!(charging.input.level, Some((3, 9)));
         assert_eq!(charging.input.charging, Some(true));
         assert_eq!(charging.input.external_power, Some(true));
+
         send.try_send(vec![0; 62]).unwrap();
         let neutral = changes.recv().await.unwrap();
         assert!(neutral.active.is_none());
         assert_eq!(neutral.input, Snapshot::default().input);
     };
+
     tokio::join!(serve(&state, &attempt, link), check);
     assert_eq!(
         state.lock().unwrap().bluetooth.issue(),
         Some(Issue::Reports)
     );
+
     let trace = log.borrow();
     assert_eq!(
         trace.writes,
@@ -211,6 +235,7 @@ async fn first_value_is_not_ready_then_buttons_sticks_and_power_reach_snapshots(
 #[tokio::test(start_paused = true)]
 async fn failures_report_the_stage_and_release_all_resources() {
     use Scenario::*;
+
     for (scenario, issue) in [
         (Timeout, Issue::Connect),
         (Unresolved, Issue::Services),
@@ -222,9 +247,12 @@ async fn failures_report_the_stage_and_release_all_resources() {
     ] {
         let (state, attempt, changes) = connecting();
         let (link, _send, log) = script(scenario);
+
         serve(&state, &attempt, link).await;
+
         assert!(log.borrow().closed);
         assert_eq!(state.lock().unwrap().bluetooth.issue(), Some(issue));
+
         let idle = changes.try_recv().unwrap();
         assert!(idle.active.is_none());
         assert_eq!(idle.input, Snapshot::default().input);
@@ -239,25 +267,31 @@ async fn common_input_and_manual_disconnect_reject_stale_events() {
     link.uuid = COMMON_UUID;
     send.try_send(packet(COMMON_UUID, "idle")).unwrap();
     send.try_send(packet(COMMON_UUID, "button-A")).unwrap();
+
     let cancel = async {
         let held = changes.recv().await.unwrap();
         assert!(held.active.unwrap().connected);
         assert_eq!(held.input.pressed, [Button::A]);
         assert_eq!(held.input.level, None);
+
         let mut s = state.lock().unwrap();
         s.disconnect().unwrap();
         assert_eq!(s.current.input, Snapshot::default().input);
+
         s.connect(attempt.id).unwrap();
         assert!(
             s.bluetooth_report(&attempt, Report::default(), true)
                 .is_err()
         );
     };
+
     tokio::join!(serve(&state, &attempt, link), cancel);
     assert!(log.borrow().released && log.borrow().closed);
+
     let mut s = state.lock().unwrap();
     assert!(!s.current.active.as_ref().unwrap().connected);
     assert!(s.bluetooth.issue().is_none());
+
     s.shutdown();
     assert!(s.current.active.is_none());
 }
@@ -267,11 +301,13 @@ async fn disconnect_cancels_a_pending_connect_without_waiting_for_its_timeout() 
     let (state, attempt, changes) = connecting();
     let (link, _send, log) = script(Scenario::Timeout);
     let start = Instant::now();
+
     let cancel = async {
         tokio::time::sleep(Duration::from_millis(10)).await;
         state.lock().unwrap().disconnect().unwrap();
     };
     tokio::join!(serve(&state, &attempt, link), cancel);
+
     assert!(start.elapsed() < CONNECT);
     assert!(log.borrow().closed);
     assert!(changes.try_recv().unwrap().active.is_none());
@@ -290,12 +326,15 @@ async fn denied_native_probe_is_distinct_from_bluez_denial_and_never_enables_fal
     for name in ["idle", "button-A"] {
         send.try_send(packet(PRO_UUID, name)).unwrap();
     }
+
     serve(&state, &attempt, link).await;
+
     assert!(log.borrow().released);
     assert_eq!(
         state.lock().unwrap().bluetooth.issue(),
         Some(Issue::NativeDenied)
     );
+
     let idle = changes.try_recv().unwrap();
     assert!(idle.active.is_none());
     assert_eq!(idle.input, Snapshot::default().input);

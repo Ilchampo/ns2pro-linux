@@ -17,6 +17,7 @@ impl Guide {
         let image = gtk::Image::from_icon_name(icon);
         image.set_pixel_size(24);
         row.append(&image);
+
         let words = Box::new(Vertical, 3);
         let title = label("", "heading");
         let detail = label("", "subtle");
@@ -24,6 +25,7 @@ impl Guide {
         words.append(&detail);
         row.append(&words);
         parent.append(&row);
+
         Self { title, detail }
     }
 
@@ -33,6 +35,7 @@ impl Guide {
             Availability::Unavailable => "Unavailable",
             Availability::PermissionDenied => "Permission denied",
         };
+
         self.title
             .set_text(&format!("{}  ·  {status}", transport_name(transport)));
         self.detail
@@ -53,6 +56,7 @@ impl Guidance {
         let usb = Guide::new(group, "drive-harddisk-usb-symbolic");
         group.append(&gtk::Separator::new(Horizontal));
         let bluetooth = Guide::new(group, "bluetooth-symbolic");
+
         Self {
             usb,
             bluetooth,
@@ -82,6 +86,7 @@ impl Guidance {
 
     fn render_usb(&self, state: &Snapshot, online: bool) {
         self.usb.show(Transport::Usb, state.usb);
+
         if state.usb == Availability::Unavailable
             && state.devices.iter().any(|d| d.transport == Transport::Usb)
         {
@@ -98,6 +103,7 @@ impl Guidance {
                     }
                 });
         }
+
         if let Some(issue) = self.usb_issue.get().filter(|_| online) {
             self.usb.detail.set_text(model::usb_recovery(issue));
         }
@@ -111,6 +117,7 @@ impl Guidance {
         bluetooth_hint: Option<&str>,
     ) {
         self.bluetooth.show(Transport::Bluetooth, state.bluetooth);
+
         let hint = if state.discovering {
             if state
                 .devices
@@ -134,6 +141,7 @@ impl Guidance {
                     .iter()
                     .any(|d| d.id == id && d.transport == Transport::Bluetooth)
             };
+
             match controls.connection {
                 Some(Action::Reconnect(_)) => {
                     "Wake the controller and choose Reconnect, or hold sync and scan again."
@@ -144,6 +152,7 @@ impl Guidance {
                 _ => return,
             }
         };
+
         self.bluetooth.detail.set_text(hint);
     }
 }

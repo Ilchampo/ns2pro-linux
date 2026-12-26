@@ -17,14 +17,17 @@ def wait_for(label):
                     print("Found", label, flush=True)
                     return item
         time.sleep(0.1)
+
     raise AssertionError(f"Missing {label!r} in the installed desktop app")
 
 
 def check_idle():
     wait_for("Disconnected")
     wait_for("Battery unavailable")
+
     report = subprocess.check_output(["ns2pro-daemon", "--diagnostics"], text=True)
     assert "active=disconnected" in report and "source=Live" in report, report
+
     # The separate monitor must see the installed daemon and reject stale readings.
     sample = subprocess.run(
         ["./watch-power", "--once"], capture_output=True, text=True, timeout=10
@@ -40,11 +43,14 @@ subprocess.run(
 )
 wait_for("Demo")
 check_idle()
+
 for transport in ("USB", "Bluetooth"):
     button = wait_for(f"{transport} replay")
     button.queryAction().doAction(0)
+
     wait_for(f"SIMULATED  ·  {transport}")
     wait_for("Battery 6/9  ·  On battery  ·  Not charging")
+
     # A replay contains simulated disconnects. The launch buttons return
     # only once the entire sequence has finished and live mode is restored.
     wait_for(f"{transport} replay")

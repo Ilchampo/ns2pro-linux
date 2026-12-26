@@ -11,6 +11,7 @@ fn found(n: u8) -> Event {
 fn service() -> (Mutex<Playback>, Receiver<Snapshot>) {
     let (updates, changes) = async_channel::bounded(32);
     let (ticks, _) = async_channel::bounded(1);
+
     (
         Mutex::new(Playback::new(updates, ticks, crate::Mode::Live)),
         changes,
@@ -26,6 +27,7 @@ fn saturated_writer_keeps_latest_selection_and_finishes_forget_after_caller_leav
     let (started, writes) = mpsc::channel();
     let (release, gate) = mpsc::channel();
     let limit = Duration::from_secs(5);
+
     let writer = saved::start_writer(&state, move |snapshot| {
         started
             .send((snapshot.automatic, snapshot.records.len()))
@@ -43,11 +45,13 @@ fn saturated_writer_keeps_latest_selection_and_finishes_forget_after_caller_leav
             address: [byte; 6],
         });
     };
+
     select(1);
     assert_eq!(writes.recv_timeout(limit).unwrap(), (Some(1), 1));
     for byte in 2..=8 {
         select(byte);
     }
+
     {
         let mut s = state.lock().unwrap();
         s.show_saved();
@@ -64,6 +68,7 @@ fn saturated_writer_keeps_latest_selection_and_finishes_forget_after_caller_leav
         Err(mpsc::RecvTimeoutError::Disconnected)
     );
     writer.join().unwrap();
+
     let s = state.lock().unwrap();
     assert!(s.bluetooth.saved.automatic.is_none());
     assert!(s.current.devices.iter().all(|device| device.id != 8));
@@ -73,14 +78,17 @@ fn saturated_writer_keeps_latest_selection_and_finishes_forget_after_caller_leav
 fn identify_only_nintendo_pro_advertisements() {
     assert!(pro_controller(COMPANY, &PRO));
     assert!(!pro_controller(0x057e, &PRO));
+
     for len in 0..7 {
         assert!(!pro_controller(COMPANY, &PRO[..len]));
     }
+
     for product in [0x2009u16, 0x2066, 0x2067, 0x2068, 0x6920] {
         let mut data = PRO;
         data[5..].copy_from_slice(&product.to_le_bytes());
         assert!(!pro_controller(COMPANY, &data));
     }
+
     let mut other_vendor = PRO;
     other_vendor[3] = 0;
     assert!(!pro_controller(COMPANY, &other_vendor));
@@ -91,6 +99,7 @@ fn cancellation_removal_and_new_scans_retire_handles_and_callbacks() {
     let (state, _changes) = service();
     let mut s = state.lock().unwrap();
     s.adapter_changed(Ok("hci0".into()));
+
     s.start_discovery().unwrap();
     let first = s.bluetooth.scan.as_ref().unwrap().token;
     assert!(matches!(s.start_discovery(), Err(ServiceError::Busy(_))));
@@ -98,19 +107,23 @@ fn cancellation_removal_and_new_scans_retire_handles_and_callbacks() {
         s.start(Transport::Usb),
         Err(ServiceError::Busy(_))
     ));
+
     s.discovery_event(first, found(1));
     let id = s.current.devices[0].id;
     s.discovery_event(first, Event::Removed([1; 6]));
     assert!(s.current.devices.is_empty());
     assert!(matches!(s.connect(id), Err(ServiceError::UnknownDevice(_))));
     assert!(s.current.discovering);
+
     s.discovery_event(first, found(1));
     assert_ne!(s.current.devices[0].id, id);
     s.stop_discovery().unwrap();
     assert!(s.current.devices.is_empty());
+
     s.start_discovery().unwrap();
     s.discovery_event(first, found(1));
     assert!(s.current.devices.is_empty());
+
     s.shutdown();
     assert!(!s.current.discovering);
 }
@@ -119,6 +132,7 @@ fn cancellation_removal_and_new_scans_retire_handles_and_callbacks() {
 fn adapter_recovery_and_selection_preserve_usb_and_replay() {
     let (state, _changes) = service();
     let mut s = state.lock().unwrap();
+
     for issue in [
         Issue::Missing,
         Issue::Disabled,
@@ -139,11 +153,13 @@ fn adapter_recovery_and_selection_preserve_usb_and_replay() {
             ));
         }
     }
+
     s.adapter_changed(Ok("hci0".into()));
     s.start_discovery().unwrap();
     let token = s.bluetooth.scan.as_ref().unwrap().token;
     s.discovery_event(token, found(5));
     let id = s.current.devices[0].id;
+
     let wired = Device {
         id: 1,
         label: "USB".into(),
@@ -152,15 +168,18 @@ fn adapter_recovery_and_selection_preserve_usb_and_replay() {
     };
     s.usb_devices(vec![wired.clone()], Some(1));
     assert!(s.current.discovering && s.current.active.is_none());
+
     s.connect(id).unwrap();
     assert_eq!(s.current.devices.len(), 2);
     s.usb_devices(vec![wired.clone()], None);
     assert_eq!(s.current.devices[1].id, id);
+
     s.adapter_changed(Err(Issue::Disabled));
     assert_eq!(s.current.devices, [wired]);
     s.connect(1).unwrap();
     assert!(matches!(s.start_discovery(), Err(ServiceError::Busy(_))));
     s.disconnect().unwrap();
+
     s.start(Transport::Bluetooth).unwrap();
     let replay = s.current.clone();
     s.adapter_changed(Ok("hci1".into()));
@@ -175,6 +194,7 @@ struct Script {
 }
 
 struct Lease(Sender<&'static str>);
+
 impl Drop for Lease {
     fn drop(&mut self) {
         self.0.try_send("stopped").unwrap();
@@ -190,6 +210,7 @@ impl Backend for Script {
         assert_eq!(name, "hci0");
         let _lease = Lease(self.lifecycle.clone());
         self.lifecycle.try_send("started").unwrap();
+
         loop {
             emit(self.events.recv().await.unwrap()?);
         }
@@ -201,23 +222,28 @@ async fn scripted_scan_selects_one_private_address_and_stops_on_every_exit() {
     let (state, changes) = service();
     let (send, events) = async_channel::unbounded();
     let (lifecycle, log) = async_channel::unbounded();
+
     let exercise = async {
         assert_eq!(changes.recv().await.unwrap().bluetooth, Availability::Ready);
         assert!(log.is_empty());
+
         state.lock().unwrap().start_discovery().unwrap();
         assert!(changes.recv().await.unwrap().discovering);
         assert_eq!(log.recv().await.unwrap(), "started");
+
         send.try_send(Ok(Event::Advertisement([1; 6], 0, PRO.to_vec())))
             .unwrap();
         send.try_send(Ok(found(0xab))).unwrap();
         send.try_send(Ok(found(0xab))).unwrap();
         send.try_send(Ok(found(0xcd))).unwrap();
+
         let first = changes.recv().await.unwrap();
         let both = changes.recv().await.unwrap();
         assert_eq!(first.devices.len(), 1);
         assert_eq!(both.devices.len(), 2);
         assert_eq!(first.devices[0], both.devices[0]);
         assert_eq!(both.devices[1].label, "Nintendo Switch 2 Pro Controller 2");
+
         let id = both.devices[1].id;
         state.lock().unwrap().connect(id).unwrap();
         let selected = changes.recv().await.unwrap();
@@ -254,12 +280,14 @@ async fn scripted_scan_selects_one_private_address_and_stops_on_every_exit() {
         assert!(!denied.discovering);
         assert_eq!(denied.bluetooth, Availability::PermissionDenied);
         assert_eq!(log.recv().await.unwrap(), "stopped");
+
         assert_eq!(changes.recv().await.unwrap().bluetooth, Availability::Ready);
         state.lock().unwrap().start_discovery().unwrap();
         assert_eq!(log.recv().await.unwrap(), "started");
         state.lock().unwrap().shutdown();
         assert_eq!(log.recv().await.unwrap(), "stopped");
     };
+
     timeout(Duration::from_secs(60), async {
         tokio::join!(run(&state, Script { events, lifecycle }), exercise);
     })
@@ -275,6 +303,7 @@ fn valid_usb_during_discovery_stops_scan_and_ignores_late_advertisements() {
     s.start_discovery().unwrap();
     let token = s.bluetooth.scan.as_ref().unwrap().token;
     s.discovery_event(token, found(1));
+
     let wired = Device {
         id: 1,
         label: "USB".into(),
@@ -284,12 +313,14 @@ fn valid_usb_during_discovery_stops_scan_and_ignores_late_advertisements() {
     s.usb_devices(vec![wired.clone()], Some(1));
     let (_, session) = s.usb_request().unwrap();
     assert!(s.current.discovering);
+
     s.usb_report(&session, ns2pro_core::Report::default(), true)
         .unwrap();
     s.discovery_event(token, found(2));
     assert!(!s.current.discovering);
     assert_eq!(s.current.devices, [wired]);
     assert_eq!(s.current.active.as_ref().unwrap().transport, Transport::Usb);
+
     s.usb_failed(&session, crate::usb::Error::Removed);
     assert!(s.current.active.is_none());
     assert!(s.bluetooth.retry.is_none());

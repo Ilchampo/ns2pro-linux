@@ -1,4 +1,5 @@
 //! Version 1 wire values. Never send private core bitsets or Rust enum ordinals.
+
 use ns2pro_core as core;
 use serde::{Deserialize, Serialize};
 use serde_repr::{Deserialize_repr, Serialize_repr};
@@ -83,11 +84,13 @@ macro_rules! model_enum {
 }
 
 model_enum!(Transport { Usb = 0, Bluetooth = 1 });
+
 model_enum!(Button {
     A = 0, B = 1, X = 2, Y = 3, L = 4, R = 5, ZL = 6, ZR = 7,
     LeftStick = 8, RightStick = 9, Plus = 10, Minus = 11, Home = 12,
     Capture = 13, C = 14, GL = 15, GR = 16,
 });
+
 model_enum!(DPad {
     Neutral = 0, Up = 1, UpRight = 2, Right = 3, DownRight = 4,
     Down = 5, DownLeft = 6, Left = 7, UpLeft = 8,
@@ -105,8 +108,10 @@ pub struct Device {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct Active {
     pub transport: Transport,
+
     /// False until the first valid report.
     pub connected: bool,
+
     /// Simulated controllers have no device handle.
     pub device_id: Option<u64>,
 }
@@ -117,6 +122,7 @@ pub struct Input {
     pub dpad: DPad,
     pub left: (i16, i16),
     pub right: (i16, i16),
+
     /// Remaining units and capacity on the controller's native scale.
     pub level: Option<(u8, u8)>,
     pub voltage_mv: Option<u16>,
@@ -167,10 +173,12 @@ impl From<core::Report> for Input {
 pub struct Snapshot {
     pub revision: u64,
     pub source: Source,
+
     pub usb: Availability,
     pub bluetooth: Availability,
     pub discovering: bool,
     pub devices: Vec<Device>,
+
     /// None when disconnected, including between replay attempts.
     pub active: Option<Active>,
     pub input: Input,
@@ -181,6 +189,7 @@ impl Snapshot {
     /// report while connecting or disconnected.
     pub fn update_controller(&mut self, controller: &core::Controller, device_id: Option<u64>) {
         use core::Connection;
+
         self.active = match controller.connection() {
             Connection::Disconnected => None,
             Connection::Connecting(transport) | Connection::Connected(transport) => Some(Active {

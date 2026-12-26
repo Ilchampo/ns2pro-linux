@@ -1,5 +1,6 @@
 //! One Linux output slot. The input is the core report already captured in
 //! the daemon snapshot, before any notifications can be dropped for slow clients.
+
 use crate::Mode;
 use std::io;
 
@@ -50,6 +51,7 @@ struct Frame {
 impl Frame {
     fn from_input(input: &Input) -> Self {
         use DPad::*;
+
         let (x, y) = match input.dpad {
             Neutral => (0, 0),
             Up => (0, -1),
@@ -61,8 +63,10 @@ impl Frame {
             Left => (-1, 0),
             UpLeft => (-1, -1),
         };
+
         // Clamp in controller units, then widen before inverting Y for Linux.
         let stick = |v: i16| i32::from(v.clamp(Stick::AXIS_MIN, Stick::AXIS_MAX));
+
         Self {
             keys: BUTTONS.map(|(button, _)| input.pressed.contains(&button)),
             axes: [
@@ -78,16 +82,19 @@ impl Frame {
 
     fn events(&self, previous: Option<&Self>) -> Vec<InputEvent> {
         let mut events = Vec::new();
+
         for (i, (_, key)) in BUTTONS.iter().enumerate() {
             if previous.is_none_or(|old| old.keys[i] != self.keys[i]) {
                 events.push(*KeyEvent::new(*key, i32::from(self.keys[i])));
             }
         }
+
         for (i, (axis, _)) in AXES.iter().enumerate() {
             if previous.is_none_or(|old| old.axes[i] != self.axes[i]) {
                 events.push(*AbsoluteAxisEvent::new(*axis, self.axes[i]));
             }
         }
+
         events
     }
 }
@@ -118,6 +125,7 @@ pub fn native(path: &std::path::Path, bus: BusType) -> io::Result<bool> {
     if id.bus_type() != bus || id.vendor() != 0x057e || id.product() != 0x2069 {
         return Ok(false);
     }
+
     let keys = [
         Key::BTN_SOUTH,
         Key::BTN_EAST,
@@ -136,6 +144,7 @@ pub fn native(path: &std::path::Path, bus: BusType) -> io::Result<bool> {
         Axis::ABS_HAT0X,
         Axis::ABS_HAT0Y,
     ];
+
     if device
         .supported_keys()
         .is_some_and(|set| keys.iter().all(|k| set.contains(*k)))
@@ -148,6 +157,7 @@ pub fn native(path: &std::path::Path, bus: BusType) -> io::Result<bool> {
         device.get_abs_state()?;
         return Ok(true);
     }
+
     Ok(false)
 }
 
@@ -165,10 +175,12 @@ fn open() -> io::Result<Writer> {
         .name("NS2Pro Virtual Gamepad")
         .input_id(InputId::new(BusType::BUS_VIRTUAL, 0, 0, 1))
         .with_keys(&keys)?;
+
     for (axis, limit) in AXES {
         let info = AbsInfo::new(0, -limit, limit, 0, 0, 0);
         builder = builder.with_absolute_axis(&UinputAbsSetup::new(axis, info))?;
     }
+
     let mut device = builder.build()?;
     Ok(Box::new(move |events| device.emit(events)))
 }
@@ -176,6 +188,7 @@ fn open() -> io::Result<Writer> {
 struct Pad {
     write: Writer,
     last: Option<Frame>,
+
     // A button already down on the old transport needs a release before
     // the same physical press can trigger another Linux key-down.
     held: [bool; BUTTONS.len()],
@@ -197,12 +210,14 @@ impl Pad {
             for (held, down) in self.held.iter_mut().zip(previous.keys) {
                 *held |= down;
             }
+
             for (held, value) in self.hat.iter_mut().zip(&previous.axes[4..]) {
                 if *value != 0 {
                     *held = *value;
                 }
             }
         }
+
         self.send(Frame::default())
     }
 
@@ -211,6 +226,7 @@ impl Pad {
             *held &= *down;
             *down &= !*held;
         }
+
         for (value, held) in frame.axes[4..].iter_mut().zip(&mut self.hat) {
             if *value == *held {
                 *value = 0;
@@ -218,6 +234,7 @@ impl Pad {
                 *held = 0;
             }
         }
+
         self.send(frame)
     }
 
@@ -230,6 +247,7 @@ impl Pad {
             (self.write)(&events)?;
             self.last = Some(frame);
         }
+
         Ok(())
     }
 }
@@ -285,6 +303,7 @@ impl Gamepad {
             // neutral between scripted attempts so games needn't reopen it.
             Source::Replay => self.mode == Mode::ReplayUinput,
         };
+
         if !enabled {
             if let Some(mut pad) = self.pad.take() {
                 pad.send(Frame::default())?;
@@ -298,11 +317,13 @@ impl Gamepad {
             Some(pad) => pad,
             None => Pad::new(create()?),
         };
+
         pad.input(if connected {
             Frame::from_input(&state.input)
         } else {
             Frame::default()
         })?;
+
         self.pad = Some(pad);
         Ok(())
     }

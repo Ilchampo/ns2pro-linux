@@ -1,4 +1,5 @@
 //! Own every started thread until it has drained and joined.
+
 use crate::{Mode, Playback, bluetooth, usb};
 use async_channel::Sender;
 use ns2pro_dbus::Snapshot;
@@ -26,6 +27,7 @@ impl Workers {
         if mode == Mode::Live {
             playback.restore_bluetooth(bluetooth::saved::directory());
         }
+
         let state = Arc::new(Mutex::new(playback));
         let mut handles = Vec::new();
         if mode == Mode::Live {
@@ -34,6 +36,7 @@ impl Workers {
                     .map_err(|_| "cannot start Bluetooth preference writer")?,
             );
         }
+
         Ok(Self {
             state,
             mode,
@@ -47,10 +50,12 @@ impl Workers {
         if self.mode != Mode::Live {
             return Ok(());
         }
+
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|_| "cannot start Bluetooth runtime")?;
+
         self.spawn("bluetooth", move |state| bluetooth::watch(state, runtime))
             .map_err(|_| "cannot start Bluetooth worker")?;
         self.spawn("usb", usb::watch)
@@ -81,6 +86,7 @@ impl Workers {
 
     pub fn shutdown(&mut self) -> Result<(), &'static str> {
         self.request_shutdown();
+
         // Join outside the lock and drain every handle, even after a failure.
         let mut result = Ok(());
         for worker in self.handles.drain(..) {
@@ -88,6 +94,7 @@ impl Workers {
                 result = Err("daemon worker failed");
             }
         }
+
         result
     }
 }
@@ -126,6 +133,7 @@ mod tests {
     #[test]
     fn early_return_stops_and_joins_started_workers() {
         let (finished, exits) = mpsc::channel();
+
         {
             // Use a mock thread and no real devices or preference files.
             let (mut workers, changes) = prepare(Mode::ReplayOnly);
@@ -138,6 +146,7 @@ mod tests {
                 .unwrap();
             // Leave scope as on a failed name claim or second spawn.
         }
+
         assert_eq!(exits.try_recv(), Ok(()));
     }
 
@@ -146,6 +155,7 @@ mod tests {
         let (mut workers, changes) = prepare(Mode::ReplayOnly);
         let (locked, ready) = mpsc::channel();
         let (finished, exit) = mpsc::channel();
+
         workers
             .spawn("failed", move |state| {
                 let _guard = state.lock().unwrap();
@@ -153,12 +163,14 @@ mod tests {
                 panic!("simulated worker failure");
             })
             .unwrap();
+
         workers
             .spawn("remaining", move |_| {
                 assert!(changes.recv_blocking().is_err());
                 finished.send(()).unwrap();
             })
             .unwrap();
+
         ready.recv().unwrap();
         assert_eq!(workers.shutdown(), Err("daemon worker failed"));
         assert_eq!(exit.try_recv(), Ok(()));

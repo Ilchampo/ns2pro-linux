@@ -6,14 +6,18 @@ use crate::{GlobalItem, GlobalTag, Item, LocalItem, LocalTag, Usage, item::SHORT
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GlobalState {
     pub usage_page: Option<u32>,
+
     pub logical_minimum: Option<i32>,
     /// Decoded as signed only when the logical minimum is negative.
     pub logical_maximum: Option<i64>,
+
     pub physical_minimum: Option<i32>,
     /// Decoded as signed only when the physical minimum is negative.
     pub physical_maximum: Option<i64>,
+
     pub unit_exponent: Option<i32>,
     pub unit: Option<u32>,
+
     pub report_size: Option<u32>,
     pub report_id: Option<u8>,
     pub report_count: Option<u32>,
@@ -69,6 +73,7 @@ impl DescriptorBuilder {
     /// [`SemanticError::InvalidShortItemWidth`] before any state changes.
     pub fn apply(&mut self, item: Item<'_>) -> Result<(), SemanticError> {
         validate_short_item_width(&item)?;
+
         match item {
             Item::Global(item) => self.apply_global(item),
             Item::Local(item) => {
@@ -88,6 +93,7 @@ impl DescriptorBuilder {
     fn apply_global(&mut self, item: GlobalItem<'_>) -> Result<(), SemanticError> {
         match item.tag {
             GlobalTag::UsagePage => self.global.usage_page = Some(unsigned_value(item.data)),
+
             GlobalTag::LogicalMinimum => {
                 self.global.logical_minimum = Some(signed_value(item.data))
             }
@@ -95,6 +101,7 @@ impl DescriptorBuilder {
                 self.global.logical_maximum =
                     Some(maximum_value(item.data, self.global.logical_minimum));
             }
+
             GlobalTag::PhysicalMinimum => {
                 self.global.physical_minimum = Some(signed_value(item.data))
             }
@@ -102,8 +109,10 @@ impl DescriptorBuilder {
                 self.global.physical_maximum =
                     Some(maximum_value(item.data, self.global.physical_minimum));
             }
+
             GlobalTag::UnitExponent => self.global.unit_exponent = Some(signed_value(item.data)),
             GlobalTag::Unit => self.global.unit = Some(unsigned_value(item.data)),
+
             GlobalTag::ReportSize => self.global.report_size = Some(unsigned_value(item.data)),
             GlobalTag::ReportId => {
                 let id = unsigned_value(item.data);
@@ -116,6 +125,7 @@ impl DescriptorBuilder {
                 );
             }
             GlobalTag::ReportCount => self.global.report_count = Some(unsigned_value(item.data)),
+
             GlobalTag::Push => self.global_stack.push(self.global.clone()),
             GlobalTag::Pop => {
                 self.global = self
@@ -125,6 +135,7 @@ impl DescriptorBuilder {
             }
             GlobalTag::Unknown(_) => {}
         }
+
         Ok(())
     }
 
@@ -133,6 +144,7 @@ impl DescriptorBuilder {
             page: self.global.usage_page.unwrap_or(0),
             id: unsigned_value(item.data),
         };
+
         match item.tag {
             LocalTag::Usage => self.local.usages.push(usage()),
             LocalTag::UsageMinimum => self.local.usage_minimum = Some(usage()),
@@ -151,6 +163,7 @@ fn validate_short_item_width(item: &Item<'_>) -> Result<(), SemanticError> {
         Item::Reserved(item) => item.data.len(),
         Item::Long(_) => return Ok(()),
     };
+
     if SHORT_ITEM_WIDTHS.contains(&width) {
         Ok(())
     } else {
@@ -199,14 +212,17 @@ mod tests {
     #[test]
     fn invalid_short_items_preserve_global_local_and_stacked_state() {
         let mut builder = DescriptorBuilder::new();
+
         // Save page 1, then select page 9 and queue a local usage.
         apply_descriptor(&mut builder, &[0x05, 1, 0xA4, 0x05, 9, 0x09, 2]);
+
         let global = builder.global().clone();
         let local = builder.local().clone();
         let stack = builder.global_stack.clone();
 
         for data in [&[0; 3][..], &[0; 5]] {
             let global_item = |tag| Item::Global(GlobalItem { tag, data });
+
             for item in [
                 global_item(GlobalTag::LogicalMinimum),
                 global_item(GlobalTag::UsagePage),
@@ -232,6 +248,7 @@ mod tests {
                     Err(SemanticError::InvalidShortItemWidth { width: data.len() }),
                     "{item:?}"
                 );
+
                 assert_eq!(builder.global(), &global);
                 assert_eq!(builder.local(), &local);
                 assert_eq!(builder.global_stack, stack);
@@ -245,6 +262,7 @@ mod tests {
     #[test]
     fn builder_accepts_all_short_widths_and_ignores_reserved_and_long_items() {
         let mut builder = DescriptorBuilder::new();
+
         apply_descriptor(
             &mut builder,
             &[
@@ -255,6 +273,7 @@ mod tests {
                 0xFE, 5, 0x43, 1, 2, 3, 4, 5, // Long (five bytes)
             ],
         );
+
         assert_eq!(builder.global().usage_page, Some(9));
         assert_eq!(
             builder.local().usages,
@@ -286,6 +305,7 @@ mod tests {
     #[track_caller]
     fn assert_maxima(builder: &DescriptorBuilder, logical: i64, physical: i64) {
         let state = builder.global();
+
         assert_eq!(
             (state.logical_maximum, state.physical_maximum),
             (Some(logical), Some(physical))
@@ -310,17 +330,22 @@ mod tests {
     #[test]
     fn negative_minima_sign_extend_maxima_at_the_encoded_width() {
         let mut builder = DescriptorBuilder::new();
+
         // Both minima are i32::MIN.
         apply_descriptor(&mut builder, &[0x17, 0, 0, 0, 0x80, 0x37, 0, 0, 0, 0x80]);
 
         apply_descriptor(&mut builder, &[0x24, 0x44]);
         assert_maxima(&builder, 0, 0);
+
         apply_descriptor(&mut builder, &[0x25, 0x80, 0x45, 0x80]);
         assert_maxima(&builder, -128, -128);
+
         apply_descriptor(&mut builder, &[0x26, 0, 0x80, 0x46, 0, 0x80]);
         assert_maxima(&builder, -32_768, -32_768);
+
         apply_32_bit_maxima(&mut builder, 0x8000_0000);
         assert_maxima(&builder, i64::from(i32::MIN), i64::from(i32::MIN));
+
         apply_32_bit_maxima(&mut builder, 0x7fff_ffff);
         assert_maxima(&builder, i64::from(i32::MAX), i64::from(i32::MAX));
     }

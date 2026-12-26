@@ -1,4 +1,5 @@
 //! One writer serializes atomic replacements in playback decision order.
+
 use super::{Playback, Saved, ServiceError};
 use async_channel::Sender;
 use std::{
@@ -41,10 +42,12 @@ struct Job {
 #[derive(Default)]
 pub(in crate::bluetooth) struct Writer {
     queue: Option<Sender<Job>>,
+
     // Covers both an outstanding write and a failed replacement. Retry the
     // current selection on the next successful session, never an old job.
     pub(super) needs_save: bool,
     pub(in crate::bluetooth) command_pending: bool,
+
     #[cfg(test)]
     last_save: Completion,
 }
@@ -58,10 +61,12 @@ impl Writer {
         if !self.enabled() {
             return;
         }
+
         let Ok(_completion) = self.submit(saved.clone(), Change::Automatic) else {
             eprintln!("ns2pro-daemon: could not queue Bluetooth preference");
             return;
         };
+
         #[cfg(test)]
         {
             self.last_save = _completion;
@@ -72,6 +77,7 @@ impl Writer {
         if !self.enabled() {
             return Ok(Completion::default());
         }
+
         self.submit(saved.clone(), Change::Disconnect)
     }
 
@@ -83,6 +89,7 @@ impl Writer {
         if self.command_pending {
             return Err(ServiceError::Busy("saving Bluetooth preferences".into()));
         }
+
         let command = !matches!(change, Change::Automatic);
         if !matches!(change, Change::Forget(_)) {
             self.needs_save = true;
@@ -99,6 +106,7 @@ impl Writer {
                 reply,
             })
             .map_err(|_| unavailable())?;
+
         self.command_pending = command;
         Ok(Completion(Some(result)))
     }
@@ -124,6 +132,7 @@ impl Playback {
         if !matches!(change, Change::Automatic) {
             writer.command_pending = false;
         }
+
         if success {
             writer.needs_save = queued;
             if let Change::Forget(id) = change {
@@ -131,6 +140,7 @@ impl Playback {
             }
             return Ok(());
         }
+
         let message = match change {
             Change::Automatic => "could not save Bluetooth preference",
             Change::Disconnect => "could not save disconnect preference",
@@ -145,9 +155,11 @@ pub(in crate::bluetooth) fn start_writer(
     mut write: impl FnMut(&Saved) -> io::Result<()> + Send + 'static,
 ) -> io::Result<JoinHandle<()>> {
     let (queue, jobs) = async_channel::bounded::<Job>(2);
+
     // A startup failure can drop the service before explicit shutdown.
     // The worker must not keep its own queue sender alive via Playback.
     let playback = Arc::downgrade(state);
+
     let worker = thread::Builder::new()
         .name("bluetooth-preferences".into())
         .spawn(move || {
@@ -156,6 +168,7 @@ pub(in crate::bluetooth) fn start_writer(
                 if !success && matches!(job.change, Change::Automatic) {
                     eprintln!("ns2pro-daemon: could not save Bluetooth preference");
                 }
+
                 let Some(state) = playback.upgrade() else {
                     break;
                 };
@@ -168,6 +181,7 @@ pub(in crate::bluetooth) fn start_writer(
                 let _ = job.reply.send(result);
             }
         })?;
+
     state.lock().unwrap().bluetooth.writer.queue = Some(queue);
     Ok(worker)
 }

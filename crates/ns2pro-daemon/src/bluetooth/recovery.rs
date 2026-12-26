@@ -1,5 +1,6 @@
 //! A pending retry is a neutral connecting session. It can be cancelled
 //! through the same Disconnect action as GATT setup or a live stream.
+
 use super::{Adapter, Backend, Issue, Playback, RETRY, sleep, sleep_until, timeout};
 use futures_lite::StreamExt;
 use ns2pro_core::{Event, Session, Transport};
@@ -21,6 +22,7 @@ impl Playback {
             self.disable_recovery();
             return;
         };
+
         self.bluetooth.retries += 1;
         let session = self.controller.begin(Transport::Bluetooth);
         self.bluetooth.retry = Some(Retry {
@@ -28,6 +30,7 @@ impl Playback {
             session,
             due: Instant::now() + Duration::from_secs(seconds),
         });
+
         self.current.update_controller(&self.controller, Some(id));
         self.notify();
         self.bluetooth.wake.notify_one();
@@ -37,6 +40,7 @@ impl Playback {
         let Some(retry) = self.bluetooth.retry.take() else {
             return false;
         };
+
         self.controller.apply(&retry.session, Event::Disconnected);
         self.bluetooth.failure = None;
         self.current.update_controller(&self.controller, None);
@@ -49,10 +53,12 @@ impl Playback {
         if !self.controller.is_current(&retry.session) || self.bluetooth.sleeping {
             return;
         }
+
         self.bluetooth.retry = None;
         self.controller.apply(&retry.session, Event::Disconnected);
         self.current.update_controller(&self.controller, None);
         self.set_adapter(adapter.clone());
+
         match adapter {
             Ok(_) => {
                 if self.begin_bluetooth(retry.id).is_err() {
@@ -75,6 +81,7 @@ impl Playback {
         if self.bluetooth.sleeping == sleeping {
             return;
         }
+
         self.bluetooth.sleeping = sleeping;
         if sleeping {
             if self.current.discovering {
@@ -82,12 +89,14 @@ impl Playback {
             }
             self.suspend_bluetooth();
         }
+
         self.bluetooth.wake.notify_one();
     }
 }
 
 pub(super) async fn retry(state: &Mutex<Playback>, backend: &mut impl Backend, retry: Retry) {
     let wake = state.lock().unwrap().bluetooth.wake.clone();
+
     tokio::select! {
         biased;
         _ = wake.notified() => (),
@@ -105,10 +114,12 @@ async fn listen(state: &Mutex<Playback>) -> zbus::Result<()> {
     let bus = zbus::Connection::system().await?;
     let dbus = zbus::fdo::DBusProxy::new(&bus).await?;
     let name = zbus::names::WellKnownName::try_from(LOGIN_SERVICE)?;
+
     // Subscribe before resolving the owner so a concurrent restart is visible.
     let mut owners = dbus
         .receive_name_owner_changed_with_args(&[(0, LOGIN_SERVICE)])
         .await?;
+
     loop {
         let owner = match dbus.get_name_owner(name.clone().into()).await {
             Ok(owner) => owner,
@@ -162,10 +173,12 @@ async fn follow_owner(
             Some(matches!(result, Ok(Ok(true))))
         }
     };
+
     while let Some(sleeping) = next {
         state.lock().unwrap().prepare_for_sleep(sleeping);
         next = changes.next().await;
     }
+
     Ok(())
 }
 

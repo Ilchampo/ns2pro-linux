@@ -23,20 +23,24 @@ fn main() -> glib::ExitCode {
         .application_id("io.github.Ilchampo.NS2Pro")
         .build();
     app.set_accels_for_action("window.close", &["<Control>q"]);
+
     app.connect_activate(|app| {
         if let Some(window) = app.active_window() {
             window.present();
             return;
         }
+
         let window = gtk::ApplicationWindow::builder()
             .application(app)
             .title("NS2Pro Linux")
             .default_width(610)
             .build();
+
         let manager = Manager::new(&window);
         manager.watch(&window, DIAGNOSTIC_TIMEOUT);
         window.present();
     });
+
     app.run()
 }
 
@@ -59,6 +63,7 @@ impl Manager {
             &css,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
+
         let manager = Rc::new(Self {
             view: View::new(window),
             state: RefCell::default(),
@@ -68,11 +73,13 @@ impl Manager {
             confirming: Cell::new(false),
             error: Cell::new(None),
         });
+
         let view = &manager.view;
         let actions = &view.actions;
         manager.bind(&actions.scan, |c| c.discovery);
         manager.bind(&actions.connection, |c| c.connection);
         manager.bind(&actions.forget, |c| c.forget);
+
         manager.bind(&view.replay.play_usb, |c| {
             c.can_replay.then_some(Action::Replay(Transport::Usb))
         });
@@ -82,6 +89,7 @@ impl Manager {
         manager.bind(&view.replay.stop, |c| {
             c.replaying.then_some(Action::StopReplay)
         });
+
         let weak = Rc::downgrade(&manager);
         actions.cancel.connect_clicked(move |_| {
             if let Some(manager) = weak.upgrade() {
@@ -89,6 +97,7 @@ impl Manager {
                 manager.render_controls();
             }
         });
+
         let weak = Rc::downgrade(&manager);
         actions.devices.connect_selected_notify(move |_| {
             if let Some(manager) = weak.upgrade() {
@@ -97,6 +106,7 @@ impl Manager {
                 manager.render_controls();
             }
         });
+
         manager.update_devices(Snapshot::default());
         manager
     }
@@ -105,6 +115,7 @@ impl Manager {
         if self.proxy.borrow().is_none() {
             return Controls::default();
         }
+
         let state = self.state.borrow();
         model::controls(&state, self.view.actions.selected(&state.devices))
     }
@@ -115,6 +126,7 @@ impl Manager {
         if controls.forget.is_none() {
             self.confirming.set(false);
         }
+
         let confirming = self.confirming.get();
         let pending = self.pending.get();
         let state = self.state.borrow();
@@ -123,6 +135,7 @@ impl Manager {
             .actions
             .render(&state, online, &controls, pending, confirming);
         self.view.replay.render(&controls, pending, confirming);
+
         let message = if confirming {
             Some("Forget this controller in NS2Pro? Bluetooth pairings will stay unchanged.")
         } else {
@@ -135,10 +148,12 @@ impl Manager {
     fn update_devices(&self, snapshot: Snapshot) {
         self.view.guidance.usb_issue.set(None);
         self.view.guidance.bluetooth_issue.set(None);
+
         let previous = self.state.replace(snapshot);
         let state = self.state.borrow();
         self.view.tester.update(&previous, &state);
         self.view.power.render(&state);
+
         if previous.devices != state.devices || previous.active != state.active {
             let selected = self.view.actions.selected(&previous.devices).map(|d| d.id);
             let active = state.active.as_ref().and_then(|a| a.device_id);
@@ -147,12 +162,14 @@ impl Manager {
                 .actions
                 .set_devices(&state.devices, active.or(selected));
         }
+
         self.render_controls();
     }
 
     fn update_input(&self, snapshot: Snapshot, changes: model::InputChanges) {
         let previous = self.state.replace(snapshot);
         let state = self.state.borrow();
+
         if changes.tester {
             self.view.tester.update(&previous, &state);
         }
@@ -170,6 +187,7 @@ impl Manager {
         if !enabled {
             return;
         }
+
         if let Ok(Some(issue)) = request.await {
             target.set(Some(issue));
             self.view
@@ -186,6 +204,7 @@ impl Manager {
             let Some(changes) = model::input_changes(&self.state.borrow(), &snapshot) else {
                 return Ok(snapshot);
             };
+
             self.update_input(snapshot, changes);
         }
     }
@@ -199,6 +218,7 @@ impl Manager {
         let live = snapshot.source == ns2pro_dbus::Source::Live;
         let active = snapshot.active.as_ref().map(|a| a.transport);
         let detected = |transport| snapshot.devices.iter().any(|d| d.transport == transport);
+
         let query_usb = live
             && active != Some(Transport::Usb)
             && snapshot.usb != ns2pro_dbus::Availability::Ready
@@ -208,6 +228,7 @@ impl Manager {
             && !snapshot.discovering
             && (snapshot.bluetooth != ns2pro_dbus::Availability::Ready
                 || detected(Transport::Bluetooth));
+
         self.update_devices(snapshot);
 
         let proxy = subscription.commands().clone();
@@ -225,9 +246,11 @@ impl Manager {
                 ),
             );
             let _ = glib::future_with_timeout(diagnostic_timeout, requests).await;
+
             // Finishing diagnostics must never interrupt the subscription.
             future::pending().await
         };
+
         // Poll changes first. A new device state, owner loss or window close
         // drops both lookups before their replies can affect another session.
         future::or(self.next_device_state(subscription), diagnostics).await
@@ -237,6 +260,7 @@ impl Manager {
         let task = glib::spawn_future_local(self.clone().subscribe(diagnostic_timeout));
         // An aborted GLib handle still owns its source until the handle drops.
         let task = Cell::new(Some(task));
+
         window.connect_close_request(move |_| {
             if let Some(task) = task.take() {
                 task.abort();
@@ -247,9 +271,11 @@ impl Manager {
 
     async fn subscribe(self: Rc<Self>, diagnostic_timeout: Duration) {
         let mut first_open = true;
+
         loop {
             let open = async {
                 let bus = zbus::Connection::session().await?;
+
                 // Only the window requests activation. Respect an explicit stop
                 // during this session and keep source builds usable without a
                 // D-Bus service file.
@@ -260,8 +286,10 @@ impl Manager {
                         zbus::names::WellKnownName::from_static_str_unchecked(ns2pro_dbus::SERVICE);
                     let _ = dbus.start_service_by_name(name, 0).await;
                 }
+
                 Subscription::open(&bus).await
             };
+
             if let Ok(Ok((mut subscription, initial))) =
                 glib::future_with_timeout(Duration::from_secs(5), open).await
             {
@@ -273,6 +301,7 @@ impl Manager {
                 {
                     state = next;
                 }
+
                 // Invalidate commands and device handles before trying another owner.
                 self.generation.set(self.generation.get() + 1);
                 self.proxy.replace(None);
@@ -280,6 +309,7 @@ impl Manager {
                 self.error.set(None);
                 self.update_devices(Snapshot::default());
             }
+
             glib::timeout_future(Duration::from_secs(2)).await;
         }
     }
@@ -299,15 +329,18 @@ impl Manager {
             if manager.pending.get() {
                 return;
             }
+
             if matches!(action, Action::Forget(_)) && !manager.confirming.get() {
                 manager.confirming.set(true);
                 manager.render_controls();
                 return;
             }
+
             manager.confirming.set(false);
             manager.pending.set(true);
             manager.error.set(None);
             manager.render_controls();
+
             let generation = manager.generation.get();
             glib::spawn_future_local(async move {
                 let result =
@@ -315,6 +348,7 @@ impl Manager {
                 if generation != manager.generation.get() {
                     return;
                 }
+
                 manager.pending.set(false);
                 manager.error.set(match result {
                     Ok(Ok(())) => None,

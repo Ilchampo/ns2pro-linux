@@ -39,6 +39,7 @@ impl View {
         content.set_margin_bottom(20);
         content.set_margin_start(24);
         content.set_margin_end(24);
+
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
@@ -52,12 +53,14 @@ impl View {
         let info = Box::new(Vertical, 7);
         info.set_valign(Align::Center);
         info.set_hexpand(true);
+
         let source = label("", "source");
         let status = label("", "status");
         info.append(&source);
         info.append(&status);
         let power = Power::new(&info);
         summary.append(&info);
+
         if let Ok(image) = gtk::gdk_pixbuf::Pixbuf::from_read(&include_bytes!("controller.svg")[..])
         {
             let scaled = image.scale_simple(244, 153, gtk::gdk_pixbuf::InterpType::Bilinear);
@@ -68,6 +71,7 @@ impl View {
             summary.append(&art);
         }
         content.append(&summary);
+
         let notice = label("", "notice");
         content.append(&notice);
 
@@ -80,6 +84,7 @@ impl View {
         pages
             .add_titled(&tester.panel, Some("tester"), "_Input tester")
             .set_use_underline(true);
+
         let switcher = gtk::StackSwitcher::new();
         switcher.set_stack(Some(&pages));
         let bar = gtk::HeaderBar::new();
@@ -93,6 +98,7 @@ impl View {
         let guidance = Guidance::new(&group);
         connections.append(&group);
         let replay = Replay::new(&content);
+
         Self {
             tester,
             source,
@@ -113,11 +119,13 @@ impl View {
             transport.unwrap_or("Switch 2 Pro Controller").to_owned()
         };
         self.source.set_text(&title);
+
         if state.source == Source::Replay {
             self.source.add_css_class("simulated");
         } else {
             self.source.remove_css_class("simulated");
         }
+
         let connection = model::connection(state);
         self.status.set_text(if online {
             connection.status
@@ -140,6 +148,7 @@ impl Power {
         let meter = ProgressBar::new();
         meter.set_halign(Align::Start);
         meter.set_width_request(166);
+
         info.append(&battery);
         info.append(&meter);
         Self { battery, meter }
@@ -174,23 +183,28 @@ impl Actions {
 
         let empty = label("", "row");
         group.append(&empty);
+
         let selection = Box::new(Vertical, 10);
         selection.add_css_class("row");
         let actions = Box::new(Horizontal, 8);
         actions.set_halign(Align::End);
+
         let devices = DropDown::from_strings(&[]);
         devices.set_hexpand(true);
         devices.update_property(&[gtk::accessible::Property::Label("Controller")]);
+
         let connection = Button::with_mnemonic("_Connect");
         connection.add_css_class("suggested-action");
         let forget = Button::with_mnemonic("_Forget…");
         let cancel = Button::with_mnemonic("C_ancel");
+
         selection.append(&devices);
         actions.append(&cancel);
         actions.append(&forget);
         actions.append(&connection);
         selection.append(&actions);
         group.append(&selection);
+
         Self {
             empty,
             selection,
@@ -216,6 +230,7 @@ impl Actions {
                 transport_name(device.transport)
             ));
         }
+
         self.devices.set_model(Some(&names));
         if let Some(index) = devices.iter().position(|d| Some(d.id) == selected) {
             self.devices.set_selected(index as u32);
@@ -237,6 +252,7 @@ impl Actions {
         });
         self.scan
             .set_sensitive(!pending && !confirming && controls.discovery.is_some());
+
         let live = !controls.replaying && (state.active.is_some() || !state.devices.is_empty());
         self.selection.set_visible(live);
         self.empty.set_visible(!live);
@@ -253,9 +269,11 @@ impl Actions {
         } else {
             "No controllers found. Connect by USB, scan for Bluetooth or try the demo."
         });
+
         self.devices.set_visible(!state.devices.is_empty());
         self.devices
             .set_sensitive(!pending && !confirming && state.active.is_none());
+
         self.connection.set_label(match controls.connection {
             Some(Action::Select(_)) => "_Select",
             Some(Action::Disconnect) => "_Disconnect",
@@ -265,6 +283,7 @@ impl Actions {
         self.connection
             .set_sensitive(!pending && controls.connection.is_some());
         self.connection.set_visible(!confirming);
+
         self.forget.set_visible(controls.forget.is_some());
         self.forget.set_sensitive(!pending);
         if confirming {
@@ -294,6 +313,7 @@ impl Replay {
         let title = label("Demo", "heading");
         title.set_hexpand(true);
         replay.append(&title);
+
         let play_usb = Button::with_mnemonic("_USB replay");
         let play_ble = Button::with_mnemonic("_Bluetooth replay");
         let stop = Button::with_mnemonic("S_top replay");
@@ -314,6 +334,7 @@ impl Replay {
             button.set_visible(!controls.replaying);
             button.set_sensitive(!pending && !confirming && controls.can_replay);
         }
+
         self.stop.set_visible(controls.replaying);
         self.stop.set_sensitive(!pending);
     }

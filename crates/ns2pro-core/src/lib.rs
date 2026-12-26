@@ -65,11 +65,13 @@ impl Controller {
     #[must_use]
     pub fn begin(&mut self, transport: Transport) -> Session {
         let session = Session(Arc::new(()));
+
         self.active = Some(Active {
             session: session.clone(),
             transport,
             report: None,
         });
+
         session
     }
 
@@ -86,6 +88,7 @@ impl Controller {
         let Some(active) = &mut self.active else {
             return false;
         };
+
         if !Arc::ptr_eq(&active.session.0, &session.0) {
             return false;
         }
@@ -96,6 +99,7 @@ impl Controller {
                 self.active = None;
             }
         }
+
         true
     }
 

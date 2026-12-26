@@ -1,5 +1,6 @@
 //! Read-only battery test aid. Never print raw snapshots, labels, handles,
 //! controls or error messages from the session bus.
+
 use async_io::Timer;
 use ns2pro_dbus::{ClientError, Snapshot, Source, Subscription};
 use std::process::ExitCode;
@@ -23,11 +24,13 @@ fn reading(state: &Snapshot) -> Reading {
         Source::Live => "LIVE",
         Source::Replay => "DEMO",
     };
+
     let power = &state.input;
     let has_power = power.level.is_some()
         || power.voltage_mv.is_some()
         || power.external_power.is_some()
         || power.charging.is_some();
+
     let Some(active) = state.active.as_ref().filter(|a| a.connected) else {
         let status = match &state.active {
             Some(a) => format!("{:?} connecting", a.transport),
@@ -38,11 +41,13 @@ fn reading(state: &Snapshot) -> Reading {
         } else {
             ""
         };
+
         return Reading {
             line: format!("{source} {status} power=unavailable{warning}"),
             usable: false,
         };
     };
+
     // Common reports can supply voltage or charging without a level.
     let level = power.battery_level();
     let usable = state.source == Source::Live && has_power && level.is_ok();
@@ -54,6 +59,7 @@ fn reading(state: &Snapshot) -> Reading {
     let voltage = power
         .voltage_mv
         .map_or_else(|| "unknown".to_owned(), |mv| mv.to_string());
+
     let line = format!(
         "{source} {:?} level={level} mV={voltage} external={} charging={}",
         active.transport,
@@ -67,9 +73,11 @@ async fn observe(once: bool, mut show: impl FnMut(String)) -> Result<ExitCode, C
     // Resolve an existing owner without starting the daemon.
     let bus = zbus::Connection::session().await?;
     let (mut subscription, mut state) = Subscription::open(&bus).await?;
+
     loop {
         let sample = reading(&state);
         show(sample.line);
+
         if once {
             return Ok(if sample.usable {
                 ExitCode::SUCCESS
@@ -77,6 +85,7 @@ async fn observe(once: bool, mut show: impl FnMut(String)) -> Result<ExitCode, C
                 ExitCode::FAILURE
             });
         }
+
         state = subscription.next_change().await?;
     }
 }
@@ -90,6 +99,7 @@ async fn watch(once: bool) -> ExitCode {
             previous = line;
         }
     };
+
     loop {
         // A missed revision must break the sequence, even if power is unchanged.
         match observe(once, &mut show).await {
@@ -97,6 +107,7 @@ async fn watch(once: bool) -> ExitCode {
             Err(ClientError::RevisionGap) => show("missed update power=unavailable".into()),
             Err(_) => show("service unavailable power=unavailable".into()),
         }
+
         if once {
             return ExitCode::FAILURE;
         }
@@ -114,6 +125,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+
     async_io::block_on(watch(once))
 }
 
@@ -147,11 +159,13 @@ mod tests {
             summary(&state),
             "LIVE Usb level=9/9 mV=unknown external=yes charging=no"
         );
+
         state.input.external_power = Some(false);
         assert_eq!(
             summary(&state),
             "LIVE Usb level=9/9 mV=unknown external=no charging=no"
         );
+
         state.input.external_power = Some(true);
         state.input.level = Some((0, 9));
         state.input.charging = Some(true);
@@ -166,12 +180,14 @@ mod tests {
         let mut state = connected();
         state.active.as_mut().unwrap().transport = Transport::Bluetooth;
         assert!(!reading(&state).usable);
+
         state.input.voltage_mv = Some(3850);
         assert!(reading(&state).usable);
         assert_eq!(
             summary(&state),
             "LIVE Bluetooth level=unknown mV=3850 external=unknown charging=unknown"
         );
+
         for invalid in [(0, 0), (10, 9)] {
             state.input.level = Some(invalid);
             let sample = reading(&state);
@@ -190,12 +206,14 @@ mod tests {
             summary(&state),
             "LIVE Usb connecting power=unavailable WARNING: stale power fields"
         );
+
         state.active = None;
         assert!(!reading(&state).usable);
         assert_eq!(
             summary(&state),
             "LIVE disconnected power=unavailable WARNING: stale power fields"
         );
+
         state.input.level = None;
         assert_eq!(summary(&state), "LIVE disconnected power=unavailable");
     }
@@ -212,6 +230,7 @@ mod tests {
         });
         state.input.pressed.push(Button::Home);
         state.input.left = (999, -777);
+
         assert_eq!(
             summary(&state),
             "DEMO Usb level=unknown mV=unknown external=unknown charging=unknown"

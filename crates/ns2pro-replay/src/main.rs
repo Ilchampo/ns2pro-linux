@@ -9,11 +9,13 @@ fn main() -> ExitCode {
         ("Bluetooth LE", Transport::Bluetooth),
     ] {
         println!("Simulated {name}");
+
         if let Err(error) = replay(transport, print_step) {
             eprintln!("{transport:?} replay failed at {error}");
             return ExitCode::FAILURE;
         }
     }
+
     ExitCode::SUCCESS
 }
 
@@ -25,16 +27,19 @@ fn print_step(step: &str, controller: &Controller) {
         Connection::Connected(_) => "connected",
         Connection::Disconnected => "disconnected",
     };
+
     let a = if report.buttons.contains(Button::A) {
         "down"
     } else {
         "up"
     };
+
     let stick = report.left_stick;
     let battery = report
         .power
         .level
         .map_or_else(|| "unknown".to_owned(), |level| level.to_string());
+
     println!(
         "  {step} -> {status} A={a} left=({},{}) battery={battery}",
         stick.x, stick.y
