@@ -1,7 +1,7 @@
 //! Read-only display of the same snapshots used by the connection manager.
 use std::{cell::Cell, f64::consts::TAU, rc::Rc};
 
-use gtk::{Align, Box, DrawingArea, Grid, Label, Orientation::*, prelude::*};
+use gtk::{Align, Box, DrawingArea, Grid, Label, Orientation::*, cairo, prelude::*};
 use ns2pro_dbus::{Button, DPad, Input, Snapshot};
 
 fn button_name(button: Button) -> &'static str {
@@ -87,6 +87,59 @@ fn position((x, y): (i16, i16)) -> (f64, f64) {
     (axis(x), -axis(y))
 }
 
+fn draw_stick(
+    cr: &cairo::Context,
+    width: i32,
+    height: i32,
+    axes: (i16, i16),
+) -> Result<(), cairo::Error> {
+    let radius = f64::from(width.min(height)) / 2.0 - 8.0;
+    if radius <= 0.0 {
+        return Ok(());
+    }
+    cr.translate(f64::from(width) / 2.0, f64::from(height) / 2.0);
+    cr.arc(0.0, 0.0, radius, 0.0, TAU);
+    cr.set_source_rgb(0.10, 0.18, 0.28);
+    cr.fill()?;
+
+    cr.set_source_rgba(0.7, 0.85, 1.0, 0.35);
+    cr.set_line_width(1.0);
+    cr.arc(0.0, 0.0, radius * 0.5, 0.0, TAU);
+    cr.move_to(-radius, 0.0);
+    cr.line_to(radius, 0.0);
+    cr.move_to(0.0, -radius);
+    cr.line_to(0.0, radius);
+    cr.stroke()?;
+
+    let (x, y) = position(axes);
+    let (x, y) = (x * radius, y * radius);
+    cr.move_to(0.0, 0.0);
+    cr.line_to(x, y);
+    cr.set_source_rgb(0.36, 0.91, 0.81);
+    cr.set_line_width(3.0);
+    cr.stroke()?;
+    cr.arc(x, y, 6.0, 0.0, TAU);
+    cr.fill_preserve()?;
+    cr.set_source_rgb(0.03, 0.39, 0.37);
+    cr.set_line_width(1.5);
+    cr.stroke()
+}
+
+fn stick_draw_func(
+    axes: Rc<Cell<(i16, i16)>>,
+) -> impl FnMut(&DrawingArea, &cairo::Context, i32, i32) {
+    let mut reported = false;
+    move |_, cr, width, height| {
+        // Only this frame is lost. GTK supplies a fresh context on the next draw.
+        if let Err(error) = draw_stick(cr, width, height, axes.get()) {
+            if !reported {
+                gtk::glib::g_debug!("ns2pro-ui", "Failed to draw stick plot ({})", error);
+                reported = true;
+            }
+        }
+    }
+}
+
 struct Stick {
     plot: DrawingArea,
     axes: Rc<Cell<(i16, i16)>>,
@@ -102,33 +155,7 @@ impl Stick {
             .vexpand(true)
             .build();
         let axes = Rc::new(Cell::new((0, 0)));
-        let point = axes.clone();
-        plot.set_draw_func(move |_, cr, width, height| {
-            let radius = f64::from(width.min(height)) / 2.0 - 8.0;
-            cr.translate(f64::from(width) / 2.0, f64::from(height) / 2.0);
-            cr.arc(0.0, 0.0, radius, 0.0, TAU);
-            cr.set_source_rgb(0.10, 0.18, 0.28);
-            cr.fill().unwrap();
-            cr.set_source_rgba(0.7, 0.85, 1.0, 0.35);
-            cr.set_line_width(1.0);
-            cr.arc(0.0, 0.0, radius * 0.5, 0.0, TAU);
-            cr.move_to(-radius, 0.0);
-            cr.line_to(radius, 0.0);
-            cr.move_to(0.0, -radius);
-            cr.line_to(0.0, radius);
-            cr.stroke().unwrap();
-            let (x, y) = position(point.get());
-            cr.move_to(0.0, 0.0);
-            cr.line_to(x * radius, y * radius);
-            cr.set_source_rgb(0.36, 0.91, 0.81);
-            cr.set_line_width(3.0);
-            cr.stroke().unwrap();
-            cr.arc(x * radius, y * radius, 6.0, 0.0, TAU);
-            cr.fill_preserve().unwrap();
-            cr.set_source_rgb(0.03, 0.39, 0.37);
-            cr.set_line_width(1.5);
-            cr.stroke().unwrap();
-        });
+        plot.set_draw_func(stick_draw_func(axes.clone()));
         column.append(&plot);
         let values = Label::new(Some("X 0   Y 0"));
         values.add_css_class("axes");
