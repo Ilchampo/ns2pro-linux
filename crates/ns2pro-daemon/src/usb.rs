@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::playback::Playback;
+use crate::{gamepad::OutputError, playback::Playback};
 use ns2pro_core::{Report, Session};
 use ns2pro_dbus::{Device, Transport, UsbIssue};
 
@@ -32,6 +32,16 @@ pub enum Error {
     Protocol,
     Io,
     Cancelled,
+}
+
+impl From<OutputError> for Error {
+    fn from(error: OutputError) -> Self {
+        match error {
+            OutputError::Denied => Self::OutputDenied,
+            OutputError::Missing => Self::OutputMissing,
+            OutputError::Failed => Self::Output,
+        }
+    }
 }
 
 impl Error {

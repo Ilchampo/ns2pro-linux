@@ -114,6 +114,77 @@ async fn slow_preference_writes_allow_input_and_usb_but_commands_wait_for_comple
 }
 
 #[tokio::test(start_paused = true)]
+async fn output_failure_never_saves_a_new_controller_or_retries_a_saved_one() {
+    use std::io::ErrorKind;
+
+    let report = wireless("button-A");
+    for (kind, failure) in [
+        (
+            ErrorKind::PermissionDenied,
+            Failure(Issue::OutputDenied, Fault::Denied),
+        ),
+        (
+            ErrorKind::NotFound,
+            Failure(Issue::OutputMissing, Fault::Missing),
+        ),
+        (ErrorKind::BrokenPipe, Failure(Issue::Output, Fault::Failed)),
+    ] {
+        for was_ready in [false, true] {
+            let (state, bt, changes) = connecting();
+            let mut s = state.lock().unwrap();
+            if was_ready {
+                s.bluetooth_report(&bt, report, true).unwrap();
+                assert_eq!(changes.try_recv().unwrap().input.pressed, [Button::A]);
+                assert_eq!(s.bluetooth.saved.automatic, Some(bt.id));
+            }
+            s.gamepad.fail_writes(kind);
+            assert_eq!(s.bluetooth_report(&bt, report, false), Err(failure));
+            assert_eq!(s.bluetooth.issue(), Some(failure.0));
+            assert!(s.bluetooth.ready_since.is_none());
+            assert!(s.bluetooth.retry.is_none());
+            assert!(s.bluetooth.saved.automatic.is_none());
+            let idle = changes.try_recv().unwrap();
+            assert!(idle.active.is_none());
+            assert_eq!(idle.input, Snapshot::default().input);
+            assert_eq!(idle.devices[0].saved, was_ready);
+            assert_eq!(
+                s.bluetooth_report(&bt, report, false),
+                Err(Failure(Issue::Reports, Fault::Lost))
+            );
+            assert!(changes.is_empty());
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn held_button_crosses_usb_and_back_without_a_second_key_down() {
+    use evdev::{KeyCode, KeyEvent};
+
+    let (state, bt, _changes) = connecting();
+    let mut s = state.lock().unwrap();
+    let frames = s.gamepad.record_writes();
+    let held = wireless("button-A");
+    let press = [*KeyEvent::new(KeyCode::BTN_EAST, 1)];
+    let release = [*KeyEvent::new(KeyCode::BTN_EAST, 0)];
+    s.bluetooth_report(&bt, held, false).unwrap();
+    assert_eq!(*frames.lock().unwrap(), [press]);
+    let usb = attach(&mut s, 1);
+    s.usb_report(&usb, held, false).unwrap();
+    assert_eq!(*frames.lock().unwrap(), [press, release]);
+    s.usb_failed(&usb, Error::Removed);
+    let resumed = s.bluetooth.attempt.clone().unwrap();
+    s.bluetooth_report(&resumed, held, false).unwrap();
+    assert_eq!(s.current.input.pressed, [Button::A]);
+    s.bluetooth_report(&resumed, wireless("idle"), false)
+        .unwrap();
+    assert_eq!(*frames.lock().unwrap(), [press, release]);
+    s.bluetooth_report(&resumed, held, false).unwrap();
+    s.disconnect().unwrap();
+    assert_eq!(*frames.lock().unwrap(), [press, release, press, release]);
+    assert_eq!(Arc::strong_count(&frames), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn charger_and_failed_usb_setup_do_not_interrupt_wireless_input() {
     let (state, bt, _changes) = connecting();
     let mut s = state.lock().unwrap();

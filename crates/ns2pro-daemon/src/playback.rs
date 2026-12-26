@@ -3,7 +3,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Mode, bluetooth::saved::Completion, gamepad::Gamepad, usb};
+use crate::{
+    Mode,
+    bluetooth::saved::Completion,
+    gamepad::{Gamepad, OutputError},
+    usb,
+};
 use async_channel::Sender;
 use ns2pro_core::{Controller, Event, Report, Session};
 use ns2pro_dbus::{Availability, Device, ServiceError, Snapshot, Source, Transport};
@@ -204,11 +209,7 @@ impl Playback {
                 .update_controller(&self.controller, self.usb.as_ref().map(|usb| usb.id));
         }
         if let Err(error) = self.gamepad.update(&self.current, Some(native)) {
-            let fault = match error.kind() {
-                std::io::ErrorKind::PermissionDenied => usb::Error::OutputDenied,
-                std::io::ErrorKind::NotFound => usb::Error::OutputMissing,
-                _ => usb::Error::Output,
-            };
+            let fault = usb::Error::from(error);
             self.usb_failed(session, fault);
             return Err(fault);
         }
@@ -334,7 +335,7 @@ impl Playback {
         let result = self
             .gamepad
             .update(&self.current, None)
-            .map_err(output_error);
+            .map_err(replay_output_error);
         if let Err(error) = &result {
             eprintln!("ns2pro-daemon: {error}");
             self.pending.clear();
@@ -383,15 +384,15 @@ impl Playback {
     }
 }
 
-fn output_error(error: std::io::Error) -> ServiceError {
-    match error.kind() {
-        std::io::ErrorKind::PermissionDenied => ServiceError::PermissionDenied(
+fn replay_output_error(error: OutputError) -> ServiceError {
+    match error {
+        OutputError::Denied => ServiceError::PermissionDenied(
             "allow the daemon user read/write access to /dev/uinput in the test VM or restart without --replay-uinput".into(),
         ),
-        std::io::ErrorKind::NotFound => ServiceError::Unavailable(
+        OutputError::Missing => ServiceError::Unavailable(
             "enable uinput in the test VM or restart without --replay-uinput".into(),
         ),
-        _ => ServiceError::Failed("virtual gamepad output failed, replay stopped".into()),
+        OutputError::Failed => ServiceError::Failed("virtual gamepad output failed, replay stopped".into()),
     }
 }
 
@@ -402,15 +403,21 @@ mod tests {
     #[test]
     fn output_errors_include_recovery_steps_and_hide_raw_diagnostics() {
         use std::io::{Error, ErrorKind};
-        let denied = output_error(ErrorKind::PermissionDenied.into());
+        let replay_failure = |kind| {
+            let error = replay_output_error(Error::new(kind, "private diagnostic").into());
+            assert!(!error.to_string().contains("private"));
+            error
+        };
+        let denied = replay_failure(ErrorKind::PermissionDenied);
         assert!(matches!(denied, ServiceError::PermissionDenied(ref message)
             if message.contains("/dev/uinput") && message.contains("--replay-uinput")));
-        let absent = output_error(ErrorKind::NotFound.into());
+        let absent = replay_failure(ErrorKind::NotFound);
         assert!(matches!(absent, ServiceError::Unavailable(ref message)
             if message.contains("enable uinput")));
-        let error = output_error(Error::other("private diagnostic"));
-        assert!(matches!(error, ServiceError::Failed(ref message)
-            if !message.contains("private")));
+        assert!(matches!(
+            replay_failure(ErrorKind::BrokenPipe),
+            ServiceError::Failed(_)
+        ));
     }
 
     #[test]
