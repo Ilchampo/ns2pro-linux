@@ -44,6 +44,12 @@ jobs:
       - name: Test all targets
         run: cargo test --workspace --all-targets --all-features --locked
 
+      - name: Check power monitor exit codes on a private bus
+        run: |
+          cargo build --locked -p ns2pro-dbus --example watch-power
+          WATCH_POWER="$PWD/target/debug/examples/watch-power" \
+            cargo test --locked -p ns2pro-dbus --test session -- --ignored
+
       - name: Exercise logind replacement on a private bus
         run: |
           dbus-run-session -- sh -ec '

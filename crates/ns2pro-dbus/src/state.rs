@@ -124,6 +124,23 @@ pub struct Input {
     pub charging: Option<bool>,
 }
 
+/// A battery tuple was present but could not represent a native reading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("invalid battery level")]
+pub struct InvalidBatteryLevel;
+
+impl Input {
+    /// Validate the v1 tuple without treating an absent reading as an empty battery.
+    /// A known zero is `Ok(Some(level))` with zero remaining units.
+    pub fn battery_level(&self) -> Result<Option<core::BatteryLevel>, InvalidBatteryLevel> {
+        self.level
+            .map(|(remaining, capacity)| {
+                core::BatteryLevel::new(remaining, capacity).ok_or(InvalidBatteryLevel)
+            })
+            .transpose()
+    }
+}
+
 impl From<core::Report> for Input {
     fn from(report: core::Report) -> Self {
         Self {

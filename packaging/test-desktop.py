@@ -22,6 +22,7 @@ def wait_for(label):
 
 def check_idle():
     wait_for("Disconnected")
+    wait_for("Battery unavailable")
     report = subprocess.check_output(["ns2pro-daemon", "--diagnostics"], text=True)
     assert "active=disconnected" in report and "source=Live" in report, report
 
@@ -37,6 +38,7 @@ for transport in ("USB", "Bluetooth"):
     button = wait_for(f"{transport} replay")
     button.queryAction().doAction(0)
     wait_for(f"SIMULATED  ·  {transport}")
+    wait_for("Battery 6/9  ·  On battery  ·  Not charging")
     # A replay contains simulated disconnects. The launch buttons return
     # only once the entire sequence has finished and live mode is restored.
     wait_for(f"{transport} replay")

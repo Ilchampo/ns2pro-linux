@@ -56,7 +56,7 @@ fn only_ready_transports_offer_live_commands() {
 }
 
 #[test]
-fn unknown_empty_and_stale_battery_readings_are_distinct() {
+fn missing_invalid_empty_and_stale_battery_readings_are_distinct() {
     let mut state = Snapshot {
         active: Some(Active {
             transport: Transport::Usb,
@@ -68,17 +68,38 @@ fn unknown_empty_and_stale_battery_readings_are_distinct() {
     state.input.external_power = Some(true);
     assert_eq!(
         model::battery(&state).0,
-        "Battery unknown  ·  Charging unknown"
+        "Battery unknown  ·  External power  ·  Charging unknown"
     );
+    for invalid in [(0, 0), (10, 9)] {
+        state.input.level = Some(invalid);
+        assert_eq!(
+            model::battery(&state),
+            (
+                "Battery invalid  ·  External power  ·  Charging unknown".into(),
+                0.0
+            )
+        );
+    }
     state.input.level = Some((0, 9));
+    assert_eq!(model::battery(&state).1, 0.0);
     state.input.charging = Some(true);
-    assert_eq!(model::battery(&state).0, "Battery 0/9  ·  Charging");
+    assert_eq!(
+        model::battery(&state).0,
+        "Battery 0/9  ·  External power  ·  Charging"
+    );
     state.input.level = Some((6, 9));
     state.input.charging = Some(false);
     assert_eq!(
         model::battery(&state),
-        ("Battery 6/9  ·  Not charging".to_string(), 6.0 / 9.0)
+        (
+            "Battery 6/9  ·  External power  ·  Not charging".to_string(),
+            6.0 / 9.0
+        )
     );
+    state.input.level = Some((9, 9));
+    assert_eq!(model::battery(&state).1, 1.0);
+    state.active.as_mut().unwrap().connected = false;
+    assert_eq!(model::battery(&state), ("Battery unavailable".into(), 0.0));
     state.active = None;
     assert_eq!(
         model::battery(&state),
@@ -305,9 +326,30 @@ async fn exercise() {
     view.play_usb.emit_clicked();
     until(|| view.stop.is_visible() && !manager.pending.get()).await;
     assert_eq!(view.source.text(), "SIMULATED  ·  USB");
-    assert_eq!(view.battery.text(), "Battery 5/9  ·  Charging");
+    assert_eq!(
+        view.battery.text(),
+        "Battery 5/9  ·  Power source unknown  ·  Charging"
+    );
     assert_eq!(view.tester.held.text(), "A");
     let current = manager.state.borrow().clone();
+
+    // ILC-24: a full pad can stop charging while still on external power.
+    // Changing only this flag must update the displayed source.
+    let mut full = current.clone();
+    full.input.level = Some((9, 9));
+    full.input.charging = Some(false);
+    for (external, source) in [
+        (Some(true), "External power"),
+        (Some(false), "On battery"),
+        (None, "Power source unknown"),
+    ] {
+        full.input.external_power = external;
+        view.render(&full, true, &model::controls(&full, None), false, false);
+        assert_eq!(
+            view.battery.text(),
+            format!("Battery 9/9  ·  {source}  ·  Not charging")
+        );
+    }
     watch.abort();
     window.close();
 
