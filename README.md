@@ -191,6 +191,8 @@ then checks purge. The artifact includes the package and a separate
 CI checks the monitor against the installed daemon after both demos. The
 [desktop VM checks](packaging/TESTING.md) also cover a real user session,
 service recovery, upgrades and saved preferences.
+The [Linux Mint validation plan](packaging/MINT.md) is separate. Mint
+support remains unverified.
 
 ```sh
 cargo fmt --all -- --check
