@@ -45,6 +45,8 @@ struct Script {
 }
 
 impl Link for Script {
+    type Service = ();
+
     async fn open(&mut self, attempt: &Attempt) -> Result<Lost, Fault> {
         assert_eq!(attempt.address, [7; 6]);
         assert_eq!(attempt.adapter, "hci0");
@@ -60,44 +62,18 @@ impl Link for Script {
         Ok(())
     }
 
-    async fn resolve(&mut self) -> Result<(), Fault> {
+    async fn resolve(&self) -> Result<(), Fault> {
         if self.scenario == Scenario::Unresolved {
             return std::future::pending().await;
         }
         Ok(())
     }
 
-    async fn channels(&mut self) -> Result<&'static str, Fault> {
+    async fn channels(&self, _: ()) -> Result<impl Channels, Fault> {
         if self.scenario == Scenario::NoInput {
             return Err(Fault::Missing);
         }
-        Ok(self.uuid)
-    }
-
-    async fn subscribe(&self) -> Result<Notifications, Fault> {
-        if self.scenario == Scenario::Denied {
-            return Err(Fault::Denied);
-        }
-
-        self.log.borrow_mut().subscribed = true;
-        let lease = Lease(self.log.clone());
-        Ok(Box::pin(self.data.clone().map(move |bytes| {
-            let _keep = &lease;
-            bytes
-        })))
-    }
-
-    async fn write(&self, command: &[u8]) -> Result<(), Fault> {
-        self.log.borrow_mut().writes.push(command.to_vec());
-
-        match self.scenario {
-            Scenario::RejectedWrite => Err(Fault::Denied),
-            Scenario::LostDuringSetup => {
-                self.loss.notify_one();
-                std::future::pending().await
-            }
-            _ => Ok(()),
-        }
+        Ok(self)
     }
 
     fn native(&self) -> Result<NativeInput, Fault> {
@@ -113,6 +89,35 @@ impl Link for Script {
         assert!(!log.closed);
         log.closed = true;
         Ok(())
+    }
+}
+
+impl Channels for &Script {
+    async fn subscribe(&self) -> Result<(&'static str, Notifications), Fault> {
+        if self.scenario == Scenario::Denied {
+            return Err(Fault::Denied);
+        }
+
+        self.log.borrow_mut().subscribed = true;
+        let lease = Lease(self.log.clone());
+        let stream = self.data.clone().map(move |bytes| {
+            let _keep = &lease;
+            bytes
+        });
+        Ok((self.uuid, Box::pin(stream)))
+    }
+
+    async fn write(&self, command: &[u8]) -> Result<(), Fault> {
+        self.log.borrow_mut().writes.push(command.to_vec());
+
+        match self.scenario {
+            Scenario::RejectedWrite => Err(Fault::Denied),
+            Scenario::LostDuringSetup => {
+                self.loss.notify_one();
+                std::future::pending().await
+            }
+            _ => Ok(()),
+        }
     }
 }
 
@@ -250,7 +255,13 @@ async fn failures_report_the_stage_and_release_all_resources() {
 
         serve(&state, &attempt, link).await;
 
-        assert!(log.borrow().closed);
+        let trace = log.borrow();
+        assert!(trace.closed);
+        if issue == Issue::Characteristics {
+            assert!(!trace.subscribed);
+            assert!(trace.writes.is_empty());
+        }
+
         assert_eq!(state.lock().unwrap().bluetooth.issue(), Some(issue));
 
         let idle = changes.try_recv().unwrap();
