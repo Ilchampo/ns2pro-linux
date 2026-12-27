@@ -100,11 +100,11 @@ impl Link for Script {
         }
     }
 
-    fn native(&self) -> Result<bool, Fault> {
+    fn native(&self) -> Result<NativeInput, Fault> {
         if self.scenario == Scenario::NativeDenied {
             return Err(Fault::Denied);
         }
-        Ok(true) // Tests must never open uinput.
+        Ok(NativeInput::Usable) // Tests must never open uinput.
     }
 
     async fn close(&mut self) -> Result<(), Fault> {
@@ -280,7 +280,7 @@ async fn common_input_and_manual_disconnect_reject_stale_events() {
 
         s.connect(attempt.id).unwrap();
         assert!(
-            s.bluetooth_report(&attempt, Report::default(), true)
+            s.bluetooth_report(&attempt, Report::default(), NativeInput::Usable)
                 .is_err()
         );
     };

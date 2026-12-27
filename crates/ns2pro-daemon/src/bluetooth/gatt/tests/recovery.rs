@@ -82,7 +82,10 @@ async fn sleep_adapter_loss_and_host_resume_replace_one_stream_and_cancel_the_ne
         let second = receivers.recv().await.unwrap();
         {
             let mut s = state.lock().unwrap();
-            assert!(s.bluetooth_report(&old, Report::default(), true).is_err());
+            assert!(
+                s.bluetooth_report(&old, Report::default(), NativeInput::Usable)
+                    .is_err()
+            );
             assert_eq!(s.current.input, initial.input);
 
             s.prepare_for_sleep(true);
@@ -180,7 +183,7 @@ impl Daemon {
 
     fn report(&self, attempt: &Attempt) -> Result<(), Failure> {
         self.state()
-            .bluetooth_report(attempt, Report::default(), true)
+            .bluetooth_report(attempt, Report::default(), NativeInput::Usable)
     }
 
     async fn flush(&self) {
@@ -203,7 +206,7 @@ async fn memory_only_preferences_do_not_start_a_writer_or_wait_on_storage() {
         .0
         .lock()
         .unwrap()
-        .bluetooth_report(&attempt, Report::default(), true)
+        .bluetooth_report(&attempt, Report::default(), NativeInput::Usable)
         .unwrap();
 
     service.disconnect().await.unwrap();

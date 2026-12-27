@@ -101,6 +101,16 @@ impl Frame {
 
 type Writer = Box<dyn FnMut(&[InputEvent]) -> io::Result<()> + Send>;
 
+/// Native Linux input for the selected controller. Probe errors stay errors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NativeInput {
+    /// No current probe result, for example after a disconnect.
+    Unknown,
+    Usable,
+    /// A successful probe found no usable native gamepad.
+    Unavailable,
+}
+
 /// Only the recovery category may leave the output layer, never OS error text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OutputError {
@@ -279,26 +289,22 @@ impl Gamepad {
         }
     }
 
-    /// Only a negative native probe for the selected live controller permits
-    /// fallback. An unknown result must never create a second input stream.
     /// Recheck on every report, even when the controls haven't changed.
-    pub fn update(
-        &mut self,
-        state: &Snapshot,
-        native_usable: Option<bool>,
-    ) -> Result<(), OutputError> {
-        self.update_with(state, native_usable, open)
+    pub fn update(&mut self, state: &Snapshot, native: NativeInput) -> Result<(), OutputError> {
+        self.update_with(state, native, open)
     }
 
     fn update_with(
         &mut self,
         state: &Snapshot,
-        native_usable: Option<bool>,
+        native: NativeInput,
         create: impl FnOnce() -> io::Result<Writer>,
     ) -> Result<(), OutputError> {
         let connected = state.active.as_ref().is_some_and(|active| active.connected);
         let enabled = match state.source {
-            Source::Live => self.mode == Mode::Live && connected && native_usable == Some(false),
+            Source::Live => {
+                self.mode == Mode::Live && connected && native == NativeInput::Unavailable
+            }
             // One device for the entire development replay. Keep its slot
             // neutral between scripted attempts so games needn't reopen it.
             Source::Replay => self.mode == Mode::ReplayUinput,

@@ -2,7 +2,10 @@
 //! lock. The core session fences a late notification after disconnect.
 
 use super::{Address, Candidate, Issue};
-use crate::{gamepad::OutputError, playback::Playback};
+use crate::{
+    gamepad::{NativeInput, OutputError},
+    playback::Playback,
+};
 use futures_lite::{Stream, StreamExt};
 use ns2pro_core::{Event, Report, Session};
 use ns2pro_dbus::ServiceError;
@@ -57,7 +60,7 @@ pub(super) trait Link {
     async fn channels(&mut self) -> Result<&'static str, Fault>;
     async fn subscribe(&self) -> Result<Notifications, Fault>;
     async fn write(&self, command: &[u8]) -> Result<(), Fault>;
-    fn native(&self) -> Result<bool, Fault>;
+    fn native(&self) -> Result<NativeInput, Fault>;
     async fn close(&mut self) -> Result<(), Fault>;
 }
 
@@ -139,7 +142,7 @@ impl Playback {
         });
 
         self.current.update_controller(&self.controller, None);
-        let _ = self.gamepad.update(&self.current, None);
+        let _ = self.gamepad.update(&self.current, NativeInput::Unknown);
         self.notify();
 
         if recover {
@@ -153,7 +156,7 @@ impl Playback {
         &mut self,
         attempt: &Attempt,
         report: Report,
-        native: bool,
+        native: NativeInput,
     ) -> Result<(), Failure> {
         let changed = self.controller.report() != report
             || !self.current.active.as_ref().is_some_and(|a| a.connected);
@@ -169,7 +172,7 @@ impl Playback {
                 .update_controller(&self.controller, Some(attempt.id));
         }
 
-        if let Err(error) = self.gamepad.update(&self.current, Some(native)) {
+        if let Err(error) = self.gamepad.update(&self.current, native) {
             let failure = Failure::from(error);
             self.end_bluetooth(attempt, Some(failure));
             return Err(failure);
@@ -229,7 +232,7 @@ async fn stream(
 
     let mut first = true;
     let mut checked = None;
-    let mut native = false;
+    let mut native = NativeInput::Unknown;
 
     loop {
         let bytes = step(&mut lost, Issue::Reports, SILENCE, async {

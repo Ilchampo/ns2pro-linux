@@ -11,8 +11,10 @@ impl Gamepad {
     }
 
     fn update_existing_pad(&mut self, state: &Snapshot) {
-        self.update_with(state, Some(false), || panic!("created a second pad"))
-            .unwrap();
+        self.update_with(state, NativeInput::Unavailable, || {
+            panic!("created a second pad")
+        })
+        .unwrap();
     }
 
     pub(crate) fn record_writes(&mut self) -> Log {
@@ -153,27 +155,31 @@ fn hats_include_diagonals_and_sticks_point_down_for_positive_y() {
 
 #[test]
 fn only_confirmed_missing_native_input_enables_live_output() {
-    for native in [None, Some(true), Some(false)] {
+    for native in [
+        NativeInput::Unknown,
+        NativeInput::Usable,
+        NativeInput::Unavailable,
+    ] {
         let mut state = held();
         let mut output = Gamepad::new(Mode::Live);
         let log = Log::default();
 
-        for probe in [None, Some(true)] {
+        for probe in [NativeInput::Unknown, NativeInput::Usable] {
             output
                 .update_with(&state, probe, || panic!("duplicate gamepad"))
                 .unwrap();
         }
 
         output
-            .update_with(&state, Some(false), || record(&log))
+            .update_with(&state, NativeInput::Unavailable, || record(&log))
             .unwrap();
         state.input.charging = Some(true);
         output
-            .update_with(&state, Some(false), || panic!("reopened"))
+            .update_with(&state, NativeInput::Unavailable, || panic!("reopened"))
             .unwrap();
 
         // Native takeover, loss of certainty or unplug with stale held input.
-        if native == Some(false) {
+        if native == NativeInput::Unavailable {
             state.active = None;
         }
         output
@@ -194,10 +200,45 @@ fn only_confirmed_missing_native_input_enables_live_output() {
 }
 
 #[test]
+fn fallback_resumes_only_after_a_fresh_probe_with_unchanged_controls() {
+    let mut state = held();
+    let mut output = Gamepad::new(Mode::Live);
+    let log = Log::default();
+
+    state.active.as_mut().unwrap().connected = false;
+    output
+        .update_with(&state, NativeInput::Unavailable, || {
+            panic!("still connecting")
+        })
+        .unwrap();
+
+    state.active.as_mut().unwrap().connected = true;
+    output
+        .update_with(&state, NativeInput::Unavailable, || record(&log))
+        .unwrap();
+
+    for native in [NativeInput::Usable, NativeInput::Unknown] {
+        output
+            .update_with(&state, native, || panic!("premature fallback"))
+            .unwrap();
+    }
+
+    output
+        .update_with(&state, NativeInput::Unavailable, || record(&log))
+        .unwrap();
+
+    let frames = log.lock().unwrap();
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames[0], frames[2]);
+}
+
+#[test]
 fn replay_modes_never_create_a_gamepad_for_live_input() {
     for mode in [Mode::ReplayOnly, Mode::ReplayUinput] {
         Gamepad::new(mode)
-            .update_with(&held(), Some(false), || panic!("unexpected live output"))
+            .update_with(&held(), NativeInput::Unavailable, || {
+                panic!("unexpected live output")
+            })
             .unwrap();
     }
 }
@@ -219,14 +260,14 @@ fn replay_is_opt_in_and_releases_once_on_disconnect_and_timeout() {
 
             for gamepad in &mut silent {
                 gamepad
-                    .update_with(&state, Some(false), || {
+                    .update_with(&state, NativeInput::Unavailable, || {
                         panic!("ordinary replay opened uinput")
                     })
                     .unwrap();
             }
 
             output
-                .update_with(&state, None, || {
+                .update_with(&state, NativeInput::Unknown, || {
                     opens += 1;
                     record(&log)
                 })
@@ -235,7 +276,9 @@ fn replay_is_opt_in_and_releases_once_on_disconnect_and_timeout() {
         .unwrap();
 
         output
-            .update_with(&Snapshot::default(), None, || panic!("idle"))
+            .update_with(&Snapshot::default(), NativeInput::Unknown, || {
+                panic!("idle")
+            })
             .unwrap();
 
         assert_eq!(opens, 1);
@@ -262,7 +305,7 @@ fn drop_releases_even_if_shutdown_was_interrupted() {
     let mut output = Gamepad::new(Mode::Live);
 
     output
-        .update_with(&held(), Some(false), || record(&log))
+        .update_with(&held(), NativeInput::Unavailable, || record(&log))
         .unwrap();
     drop(output);
 
@@ -285,13 +328,13 @@ fn failed_output_creation_allows_a_later_native_fallback() {
     };
 
     assert_eq!(
-        output.update_with(&state, Some(false), missing),
+        output.update_with(&state, NativeInput::Unavailable, missing),
         Err(OutputError::Missing)
     );
 
     let log = Log::default();
     output
-        .update_with(&state, Some(false), || record(&log))
+        .update_with(&state, NativeInput::Unavailable, || record(&log))
         .unwrap();
     assert_eq!(log.lock().unwrap().len(), 1);
 }
@@ -302,7 +345,7 @@ fn partial_write_attempts_full_reset_and_closes_even_if_reset_fails() {
     let log = Log::default();
 
     let error = output
-        .update_with(&held(), Some(false), || {
+        .update_with(&held(), NativeInput::Unavailable, || {
             let mut write = record(&log)?;
             Ok(Box::new(move |events| {
                 write(events)?;
@@ -327,7 +370,7 @@ fn handoff_reuses_the_pad_and_requires_release_before_a_second_press() {
     state.input.dpad = DPad::Up;
 
     output
-        .update_with(&state, Some(false), || record(&log))
+        .update_with(&state, NativeInput::Unavailable, || record(&log))
         .unwrap();
 
     output.handoff();
@@ -384,7 +427,7 @@ fn held_press_survives_round_trip_without_retriggering_or_leaking_a_pad() {
             let log = Log::default();
             state.input.pressed.clear();
             output
-                .update_with(&state, Some(false), || record(&log))
+                .update_with(&state, NativeInput::Unavailable, || record(&log))
                 .unwrap();
 
             state.input.pressed.push(Button::A);
