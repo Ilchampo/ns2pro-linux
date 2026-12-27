@@ -1,7 +1,8 @@
 # Debian 13 amd64 preview
 
-**Physical controller validation is pending.** The desktop app and demo
-are available for testing. USB and Bluetooth gameplay remain experimental.
+The Debian package includes the NS2Pro Linux desktop app and its background
+service. Use your own controller or explore the input tester with either
+built-in demo.
 
 ## Install and try the demo
 

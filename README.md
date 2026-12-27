@@ -1,113 +1,124 @@
 <h1 align="center">
-  <img src="packaging/io.github.Ilchampo.NS2Pro.svg" alt="" width="56" align="absmiddle">
-  NS2Pro Linux
+  <img src="docs/images/ns2pro-linux.webp" alt="NS2Pro Linux" width="100%">
 </h1>
 
 <p align="center">
-  Your <strong>Nintendo Switch 2 Pro Controller</strong> on Linux.<br>
-  Connect over USB or Bluetooth, check the battery level and test every button and stick.
+  <strong>Bring your Nintendo Switch 2 Pro Controller to Debian.</strong><br>
+  Switch between USB-C and Bluetooth, check your battery and test every button.
 </p>
 
 <p align="center">
-  <a href="packaging/README.md#install-and-try-the-demo"><strong>Install preview</strong></a> ·
-  <a href="#try-the-demo">Try the demo</a> ·
-  <a href="#troubleshooting">Get help</a> ·
-  <a href="#build-and-test-on-debian-13">Build</a>
+  <a href="packaging/README.md#install-and-try-the-demo"><img src="docs/images/install.svg" alt="Install on Debian" width="148"></a>&nbsp;
+  <a href="#try-the-demo"><img src="docs/images/demo.svg" alt="Try the demo" width="128"></a>
+</p>
+
+<p align="center">
+  Debian 13 amd64 · <a href="#connect-a-controller">Setup</a> ·
+  <a href="#troubleshooting">Help</a> · <a href="#build-and-test-on-debian-13">Build</a>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/input-tester-dark.png">
-    <img src="docs/images/input-tester.png" width="660" alt="Input tester during a simulated Bluetooth session. A is held, the left stick points right and the battery reads 5/9.">
+    <img src="docs/images/input-tester.png" width="610" alt="Input tester during a simulated Bluetooth session. A is held, the left stick points right and the battery reads 5/9.">
   </picture>
-  <br>
-  <strong>Debian 13 (amd64) preview</strong> · Simulated input shown. Physical controller testing is pending.
 </p>
 
 ## Try the demo
 
-Both demos run without a controller, Bluetooth adapter or Rust toolchain.
+**No controller handy?** Replay a short session over simulated USB or Bluetooth.
+You don’t need a Bluetooth adapter, and the demo sends no input to games.
 
-1. [Download, verify and install the preview](packaging/README.md#install-and-try-the-demo).
-   Look for **debian-13-amd64-preview** in a successful GitHub Actions run on `main`.
-2. Open **NS2Pro Linux** from the applications menu.
-3. Choose **USB replay** or **Bluetooth replay** under **Demo**. The app
-   opens **Input tester** and marks the connection **SIMULATED**.
+1. [Install the Debian package](packaging/README.md#install-and-try-the-demo).
+   Look for **debian-13-amd64-preview** in a successful [build on main](https://github.com/Ilchampo/ns2pro-linux/actions/workflows/ci.yml?query=branch%3Amain).
+2. Open **NS2Pro Linux** and choose **USB replay** or **Bluetooth replay** under **Demo**.
+3. Look for **SIMULATED** when the [input tester](#test-your-controls) opens.
+   Watch **A** light up, the left stick move right to **X 1024** and the
+   battery drop from **6/9** to **5/9**.
 
-Watch **A** light up, the left stick move right to **X 1024** and the battery
-drop from **6/9** to **5/9**. When the simulated controller disconnects, the
-stick centers, A releases and the battery reading clears.
-
-The packaged demo sends no input to games. **Stop replay** stays within reach
-on either tab and returns you to live mode. If a replay button is disabled,
-the hint beside **Demo** explains what to do first.
+When the controller disconnects mid-press, the stick centers, A releases and
+the battery reading clears. Choose **Stop replay** on either tab to return
+to live input. If a demo is unavailable, check the hint beside **Demo**.
 
 ## Connect a controller
 
-**Experimental.** USB and Bluetooth input, battery accuracy and gameplay
-still need testing with the official controller.
+![A braided USB-C data cable and the Bluetooth symbol](docs/images/usb-bluetooth.webp)
 
-The app handles **one controller at a time**. Stop any replay and open
-**Connections**. Run the app as your regular desktop user. You can close the
-window and reopen it while the background service keeps running.
+Open **Connections** as your regular desktop user and stop any replay.
+NS2Pro manages **one controller at a time**. Once connected, you can close
+the window and let the background service keep your session running.
+
+### USB
+
+Plug in a **USB-C data cable**. The service looks for your controller at
+startup and when you plug it in. **Detected** means it found the controller.
+**Ready** means it received valid input and found a gamepad output.
+To retry without unplugging, choose **Disconnect**, then **Connect**.
+
+### Bluetooth LE
+
+1. Disconnect USB and turn on your Bluetooth LE adapter. Debian’s `bluez`
+   service must be running.
+2. Hold the sync button until the controller lights flash. Choose **Scan Bluetooth**,
+   pick your controller and press **Select** within 30 seconds.
+3. Choose **Connect**. Once you see **Connected**, the app remembers the
+   controller and marks it **Saved**.
+
+### Switch between Bluetooth and USB
+
+**Want to charge and stay wireless?** Use a charge-only cable. With a data
+cable, NS2Pro [switches to USB](crates/ns2pro-daemon/README.md#switching-between-bluetooth-and-usb)
+after the first valid input report. Unplug it and the service tries to
+restore the previous Bluetooth connection.
 
 <details>
-<summary>See the Connections screen with no controller attached</summary>
+<summary><strong>Reconnect or forget a saved controller</strong></summary>
+
+Wake your controller if the app shows **Reconnecting**. **Disconnect** cancels
+automatic retries, including the return to Bluetooth after unplugging USB.
+That choice survives a service restart. Choose **Reconnect** to resume.
+
+If the controller’s address changes, hold sync and scan again. **Stop scan**
+clears the results. **Forget…** asks for confirmation and removes the saved
+preference from NS2Pro. BlueZ keeps its pairings.
+
+</details>
+
+<details>
+<summary><strong>Find your connection options</strong></summary>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/connections-dark.png">
-    <img src="docs/images/connections.png" width="620" alt="Connections with no USB controller or Bluetooth service available. Each row suggests a next step. Both demos are available.">
+    <img src="docs/images/connections.png" width="610" alt="Connections with USB and Bluetooth unavailable. Each row suggests a next step. Both demos are available.">
   </picture>
 </p>
 
 **Scan Bluetooth** becomes available when the service can use a Bluetooth
-adapter. The two replay buttons work even when both live connections are
-unavailable.
+adapter. Both replay buttons work even when USB and Bluetooth are unavailable.
 
 </details>
 
-### USB
+## Test your controls
 
-Connect the controller with a **USB-C data cable**. The service tries to
-connect automatically at startup or when you plug it in. **Detected** means
-the service found the controller. **Ready** means it also received valid
-input and found a gamepad output. Choose **Disconnect**, then **Connect**
-to retry without unplugging.
+![Switch 2 Pro Controller with C at the bottom center of the front panel. In the rear view, GR is on the left and GL is on the right.](docs/images/controls.webp)
 
-### Bluetooth LE
+**Did that tap register?** Open **Input tester** and press a button.
+**Last press** keeps the button name visible after you let go.
 
-1. Disconnect USB and turn on a Bluetooth LE adapter. Debian’s `bluez`
-   service must be running.
-2. Hold the controller’s sync button until the lights flash. Choose
-   **Scan Bluetooth**, pick the controller and press **Select** within 30 seconds.
-   **Stop scan** clears the results.
-3. Choose **Connect** and wait for **Connected**. After the first successful
-   connection, the controller appears as **Saved**.
+- **Move either stick.** The center is **X 0, Y 0**. Moving right increases X
+  and moving up increases Y. Press the sticks to light up **L click** or **R click**.
+- **Hold a diagonal.** Two D-pad arrows light up together.
+- **Tap a button.** Its label lights up when the controller reports the press.
+  Try **C** at the bottom center of the front panel. On the back, press **GL**
+  with your left hand and **GR** with your right.
+  [Nintendo’s diagram](https://en-americas-support.nintendo.com/app/answers/detail/a_id/68527) shows the full layout.
 
-If you see **Reconnecting**, wake the controller. **Disconnect** cancels
-automatic retries, even across service restarts. Choose **Reconnect** to
-resume, or scan again if the controller’s address changed. **Forget…** asks
-for confirmation and removes the app’s saved preference. BlueZ pairings stay
-in place.
+### Check the battery
 
-### Switch between Bluetooth and USB
-
-A charge-only cable leaves Bluetooth active. With a
-data cable, the service [switches to USB](crates/ns2pro-daemon/README.md#switching-between-bluetooth-and-usb)
-after the first valid input report. Unplugging prompts it to try the previous
-wireless connection again. **Disconnect** cancels that return.
-
-## Read the input tester
-
-| Indicator | What to look for |
-| --- | --- |
-| Buttons | The layout follows the physical Nintendo labels. **Last press** catches short taps. **L click** and **R click** are stick presses. |
-| D-pad | Two arrows light up for a diagonal. |
-| Sticks | The center is X 0, Y 0. Positive X points right and positive Y points up. |
-| Battery | The meter appears only when the controller reports a valid level. The number uses the controller’s own scale. A full battery can show **External power** and **Not charging** together. |
-
-For a read-only view in the terminal, see the [power monitor](crates/ns2pro-dbus/README.md#power-monitor).
+The meter shows the controller’s own scale when it reports a valid level.
+Power and charging are separate, so a full controller can show **External power**
+and **Not charging** together. You can also [follow the battery in a terminal](crates/ns2pro-dbus/README.md#power-monitor).
 
 <details>
 <summary>Keyboard shortcuts</summary>
