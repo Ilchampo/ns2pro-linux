@@ -1,15 +1,15 @@
+mod channels;
+
 use super::{
     Adapter, Backend, COMPANY, Event, Issue,
-    gatt::{Attempt, Fault, Link, Lost, Notifications},
+    gatt::{Attempt, Channels, Fault, Link, Lost},
 };
 use crate::gamepad::NativeInput;
 use bluer::{
     AdapterEvent, DeviceEvent, DeviceProperty, DiscoveryFilter, DiscoveryTransport, ErrorKind,
-    InternalErrorKind, Session,
-    gatt::remote::{Characteristic, Service},
+    InternalErrorKind, Session, gatt::remote::Service,
 };
 use futures_lite::StreamExt;
-use ns2pro_protocol::{COMMON_UUID, PRO_UUID};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -128,7 +128,6 @@ impl Backend for Bluez {
 }
 
 const INPUT_SERVICE: &str = "ab7de9be-89fe-49ad-828f-118f09df7fd0";
-const COMMAND: &str = "649d4ac9-8eb7-4e6c-af44-1ea54fe5f005";
 
 impl From<bluer::Error> for Fault {
     fn from(error: bluer::Error) -> Self {
@@ -146,12 +145,11 @@ impl From<bluer::Error> for Fault {
 pub(super) struct Connection {
     device: Option<bluer::Device>,
     owned: bool,
-    service: Option<Service>,
-    input: Option<Characteristic>,
-    command: Option<Characteristic>,
 }
 
 impl Link for Connection {
+    type Service = Service;
+
     async fn open(&mut self, attempt: &Attempt) -> Result<Lost, Fault> {
         // A separate session scopes even a partially started subscription to
         // this attempt. Never use a cached GATT handle from an earlier link.
@@ -186,54 +184,19 @@ impl Link for Connection {
         Ok(())
     }
 
-    async fn resolve(&mut self) -> Result<(), Fault> {
+    async fn resolve(&self) -> Result<Service, Fault> {
         // BlueR waits for ServicesResolved before listing services.
         for service in self.device.as_ref().ok_or(Fault::Lost)?.services().await? {
             if service.uuid().await?.to_string() == INPUT_SERVICE {
-                self.service = Some(service);
-                return Ok(());
+                return Ok(service);
             }
         }
 
         Err(Fault::Missing)
     }
 
-    async fn channels(&mut self) -> Result<&'static str, Fault> {
-        let mut common = None;
-        let mut pro = None;
-        let service = self.service.as_ref().ok_or(Fault::Missing)?;
-
-        for characteristic in service.characteristics().await? {
-            match characteristic.uuid().await?.to_string().as_str() {
-                COMMAND if characteristic.flags().await?.write_without_response => {
-                    self.command = Some(characteristic)
-                }
-                PRO_UUID if characteristic.flags().await?.notify => pro = Some(characteristic),
-                COMMON_UUID if characteristic.flags().await?.notify => {
-                    common = Some(characteristic)
-                }
-                _ => (),
-            }
-        }
-
-        self.command.as_ref().ok_or(Fault::Missing)?;
-        let uuid = if pro.is_some() { PRO_UUID } else { COMMON_UUID };
-        self.input = Some(pro.or(common).ok_or(Fault::Missing)?);
-        Ok(uuid)
-    }
-
-    async fn subscribe(&self) -> Result<Notifications, Fault> {
-        let input = self.input.as_ref().ok_or(Fault::Missing)?;
-        Ok(Box::pin(input.notify().await?))
-    }
-
-    async fn write(&self, command: &[u8]) -> Result<(), Fault> {
-        self.command
-            .as_ref()
-            .ok_or(Fault::Missing)?
-            .write(command)
-            .await?;
-        Ok(())
+    async fn channels(&self, service: Service) -> Result<impl Channels, Fault> {
+        channels::discover(service).await
     }
 
     fn native(&self) -> Result<NativeInput, Fault> {

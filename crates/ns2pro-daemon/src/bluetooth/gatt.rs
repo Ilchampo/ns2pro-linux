@@ -54,14 +54,20 @@ pub(super) type Lost = Pin<Box<dyn Future<Output = ()>>>;
 pub(super) type Notifications = Pin<Box<dyn Stream<Item = Vec<u8>>>>;
 
 pub(super) trait Link {
+    type Service;
+
     async fn open(&mut self, attempt: &Attempt) -> Result<Lost, Fault>;
     async fn connect(&mut self) -> Result<(), Fault>;
-    async fn resolve(&mut self) -> Result<(), Fault>;
-    async fn channels(&mut self) -> Result<&'static str, Fault>;
-    async fn subscribe(&self) -> Result<Notifications, Fault>;
-    async fn write(&self, command: &[u8]) -> Result<(), Fault>;
+    async fn resolve(&self) -> Result<Self::Service, Fault>;
+    async fn channels(&self, service: Self::Service) -> Result<impl Channels, Fault>;
     fn native(&self) -> Result<NativeInput, Fault>;
     async fn close(&mut self) -> Result<(), Fault>;
+}
+
+/// Only a complete input and command pair can start a stream.
+pub(super) trait Channels {
+    async fn subscribe(&self) -> Result<(&'static str, Notifications), Fault>;
+    async fn write(&self, command: &[u8]) -> Result<(), Fault>;
 }
 
 impl Playback {
@@ -219,15 +225,29 @@ async fn stream(
         .map_err(|fault| Failure(Issue::Connect, fault))?;
 
     step(&mut lost, Issue::Connect, CONNECT, link.connect()).await?;
-    step(&mut lost, Issue::Services, SETUP, link.resolve()).await?;
-    let uuid = step(&mut lost, Issue::Characteristics, SETUP, link.channels()).await?;
-    let mut input = step(&mut lost, Issue::Subscribe, SETUP, link.subscribe()).await?;
+
+    let service = step(&mut lost, Issue::Services, SETUP, link.resolve()).await?;
+    let channels = step(
+        &mut lost,
+        Issue::Characteristics,
+        SETUP,
+        link.channels(service),
+    )
+    .await?;
+
+    let (uuid, mut input) = step(&mut lost, Issue::Subscribe, SETUP, channels.subscribe()).await?;
 
     // Basic BLE command characteristic, write without response. Set and
     // confirm the Pro feature mask. No pairing, flash or rumble commands.
     for sub in [2, 4] {
         let command = [0x0c, 0x91, 1, sub, 0, 4, 0, 0, 0x2f, 0, 0, 0];
-        step(&mut lost, Issue::Initialize, SETUP, link.write(&command)).await?;
+        step(
+            &mut lost,
+            Issue::Initialize,
+            SETUP,
+            channels.write(&command),
+        )
+        .await?;
     }
 
     let mut first = true;
