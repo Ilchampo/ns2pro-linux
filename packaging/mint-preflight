@@ -1,0 +1,60 @@
+#!/bin/bash
+# Read-only Mint package check. Supply a trusted digest separately from the file.
+set -euo pipefail
+export LC_ALL=C
+fail() { echo "$*" >&2; exit 1; }
+[[ $# == 2 ]] || fail "Usage: mint-preflight PACKAGE.deb EXPECTED_SHA256"
+(( EUID != 0 )) || fail "Use the regular desktop account."
+# shellcheck disable=SC1091
+. /etc/os-release
+[[ $ID == linuxmint && $VERSION_ID == 22.3 && ${UBUNTU_CODENAME:-} == noble &&
+   $(dpkg --print-architecture) == amd64 ]] ||
+    fail "This rehearsal targets Linux Mint 22.3 amd64 on the Noble base."
+
+deb=$(realpath -- "$1")
+[[ -f $deb && -r $deb && $deb == *.deb ]] || fail "Expected a readable .deb"
+digest=$(sha256sum < "$deb")
+[[ $2 == "${digest%% *}" ]] || fail "Package differs from the expected SHA-256."
+[[ $(dpkg-deb -f "$deb" Package) == ns2pro-linux &&
+   $(dpkg-deb -f "$deb" Architecture) == amd64 ]] || fail "Unexpected package or architecture."
+version=$(dpkg-deb -f "$deb" Version)
+revision=$(dpkg-deb -f "$deb" X-Source-Revision)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(~preview[0-9]+\+[0-9]+)?$ &&
+   $revision =~ ^[0-9a-f]{40}$ ]] || fail "Unexpected version or source revision."
+echo "Distribution: $PRETTY_NAME amd64 ($UBUNTU_CODENAME)"
+echo "Kernel: $(uname -r)"
+case ${XDG_SESSION_TYPE:-} in
+    wayland|x11) echo "Session: $XDG_SESSION_TYPE" ;;
+    *) echo "Session: check manually" ;;
+esac
+case ${XDG_CURRENT_DESKTOP:-} in
+    X-Cinnamon|Cinnamon) echo "Desktop: Cinnamon" ;;
+    *) echo "Cinnamon session unconfirmed. Record the actual desktop." ;;
+esac
+for package in cinnamon mint-meta-cinnamon bluez libgtk-4-1 systemd udev libsdl2-tests ns2pro-linux; do
+    if [[ $(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null) == installed ]]; then
+        dpkg-query -W -f='${Package} ${Version}\n' "$package"
+    else
+        echo "$package not installed"
+    fi
+done
+echo "Candidate: $version"
+echo "Revision: $revision"
+echo "SHA-256: $2"
+if [[ $version == *~preview* ]]; then
+    echo "PREVIEW ONLY. Repeat validation with the published release."
+fi
+if [[ $(dpkg-query -W -f='${db:Status-Status}' ns2pro-linux 2>/dev/null) == installed ]]; then
+    installed=$(dpkg-query -W -f='${Version}' ns2pro-linux)
+    dpkg --compare-versions "$installed" le "$version" || fail "Candidate would downgrade the package."
+    if [[ $installed == "$version" ]]; then
+        grep -Fxq "Source-Revision: $revision" /usr/share/doc/ns2pro-linux/BUILD-INFO ||
+            fail "Installed version matches but the build record differs or is missing."
+        echo "Already installed. Restore a clean snapshot for fresh dependency checks."
+    fi
+fi
+# Use apt-get directly. Never include repository URLs or local paths in the report.
+if ! apt-get -s --no-remove install "$deb" >/dev/null 2>&1; then
+    fail "APT simulation failed. Review apt-get -s --no-remove install locally."
+fi
+echo "APT simulation passed with removals disallowed."
