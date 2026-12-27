@@ -33,6 +33,6 @@ each unsigned 12-bit axis. The expected range is −2048 through 2047, with
 positive X right and positive Y up. The asymmetric case exercises both
 halves of each shared byte.
 
-These are synthetic conventions pending hardware validation. Keep future
-sanitized captures in a separate dataset with their own provenance. Preserve
-the original synthetic cases when adding regressions from actual devices.
+These values describe the synthetic fixtures. Keep sanitized device captures
+in a separate dataset with their own provenance. Preserve the original
+synthetic cases when adding regressions from actual devices.

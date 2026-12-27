@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="164" height="44" viewBox="0 0 164 44" role="img">
+  <title>Install on Debian</title>
+  <defs>
+    <linearGradient id="blue" x1="0" x2=".8" y2="1">
+      <stop stop-color="#1270e8"/>
+      <stop offset="1" stop-color="#264ad5"/>
+    </linearGradient>
+  </defs>
+  <rect width="164" height="44" rx="22" fill="url(#blue)"/>
+  <path d="M26 13v12m-5-5 5 5 5-5m-13 6v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"
+        fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>
+  <text x="95" y="27" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="white">Install on Debian</text>
+</svg>
