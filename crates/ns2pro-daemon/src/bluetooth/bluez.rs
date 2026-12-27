@@ -2,6 +2,7 @@ use super::{
     Adapter, Backend, COMPANY, Event, Issue,
     gatt::{Attempt, Fault, Link, Lost, Notifications},
 };
+use crate::gamepad::NativeInput;
 use bluer::{
     AdapterEvent, DeviceEvent, DeviceProperty, DiscoveryFilter, DiscoveryTransport, ErrorKind,
     InternalErrorKind, Session,
@@ -235,7 +236,7 @@ impl Link for Connection {
         Ok(())
     }
 
-    fn native(&self) -> Result<bool, Fault> {
+    fn native(&self) -> Result<NativeInput, Fault> {
         let address = self.device.as_ref().ok_or(Fault::Lost)?.address();
 
         native_gamepad(&address.to_string()).map_err(|e| {
@@ -267,7 +268,7 @@ impl Link for Connection {
 // Only inspect evdev nodes identified by sysfs as this Bluetooth model.
 // A missing unique ID cannot distinguish two such controllers. Prefer a
 // working native device in that case rather than duplicating its events.
-fn native_gamepad(address: &str) -> std::io::Result<bool> {
+fn native_gamepad(address: &str) -> std::io::Result<NativeInput> {
     use std::{fs, path::Path};
 
     for entry in fs::read_dir("/sys/class/input")? {
@@ -301,9 +302,9 @@ fn native_gamepad(address: &str) -> std::io::Result<bool> {
 
         let node = Path::new("/dev/input").join(entry.file_name());
         if crate::gamepad::native(&node, evdev::BusType::BUS_BLUETOOTH)? {
-            return Ok(true);
+            return Ok(NativeInput::Usable);
         }
     }
 
-    Ok(false)
+    Ok(NativeInput::Unavailable)
 }

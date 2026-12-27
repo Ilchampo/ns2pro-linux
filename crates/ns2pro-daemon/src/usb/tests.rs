@@ -92,8 +92,8 @@ type Log = Rc<RefCell<Trace>>;
 
 struct Script {
     log: Log,
-    native: Result<bool>,
-    native_after_read: Option<Result<bool>>,
+    native: Result<NativeInput>,
+    native_after_read: Option<Result<NativeInput>>,
     reads: VecDeque<Result<Vec<u8>>>,
     claim_error: Option<Error>,
     reply_error: Option<Error>,
@@ -103,7 +103,7 @@ impl Script {
     fn new(log: &Log) -> Self {
         Self {
             log: log.clone(),
-            native: Ok(false),
+            native: Ok(NativeInput::Unavailable),
             native_after_read: None,
             reads: [Err(Error::Timeout)].into(),
             claim_error: None,
@@ -138,7 +138,7 @@ impl Input for Script {
         Ok(Claim(self.log.clone(), self.reply_error))
     }
 
-    fn native(&self) -> Result<bool> {
+    fn native(&self) -> Result<NativeInput> {
         self.native
     }
 
@@ -193,9 +193,9 @@ fn held() -> ns2pro_fixtures::Case {
 fn first_report_uses_native_input_status_after_the_read() {
     for needs_configuration in [false, true] {
         for (initial, after_read) in [
-            (false, Ok(true)),
-            (true, Ok(false)),
-            (false, Err(Error::NativeDenied)),
+            (NativeInput::Unavailable, Ok(NativeInput::Usable)),
+            (NativeInput::Usable, Ok(NativeInput::Unavailable)),
+            (NativeInput::Unavailable, Err(Error::NativeDenied)),
         ] {
             let log = Log::default();
             let mut script = Script::new(&log);
@@ -253,7 +253,10 @@ fn silent_controller_configures_once_then_only_decoded_reports_reach_output() {
     );
 
     assert_eq!(result, Err(Error::Removed));
-    assert_eq!(received, [(case.expected.unwrap(), false)]);
+    assert_eq!(
+        received,
+        [(case.expected.unwrap(), NativeInput::Unavailable)]
+    );
 
     let trace = log.borrow();
     assert_eq!(trace.claims, 1);
@@ -379,13 +382,16 @@ fn output_failure_retires_usb_even_when_only_native_availability_changed() {
         let (mut s, changes) = service();
         Catalog::default().refresh(vec![port("first")], &mut s);
         let (id, session) = s.usb_request().unwrap();
-        s.usb_report(&session, report, true).unwrap();
+        s.usb_report(&session, report, NativeInput::Usable).unwrap();
         assert_eq!(s.current.usb, Availability::Ready);
         assert!(s.current.input.pressed.contains(&Button::A));
         while changes.try_recv().is_ok() {}
 
         s.gamepad.fail_writes(kind);
-        assert_eq!(s.usb_report(&session, report, false), Err(error));
+        assert_eq!(
+            s.usb_report(&session, report, NativeInput::Unavailable),
+            Err(error)
+        );
         assert_eq!(s.usb_issue, Some(issue));
 
         let idle = changes.try_recv().unwrap();
@@ -395,7 +401,10 @@ fn output_failure_retires_usb_even_when_only_native_availability_changed() {
         assert!(s.usb_request().is_none());
 
         s.connect(id).unwrap();
-        assert_eq!(s.usb_report(&session, report, false), Err(Error::Cancelled));
+        assert_eq!(
+            s.usb_report(&session, report, NativeInput::Unavailable),
+            Err(Error::Cancelled)
+        );
         assert!(s.usb_issue.is_none());
         assert_eq!(s.current.input, Snapshot::default().input);
     }
@@ -418,7 +427,7 @@ fn cold_start_native_stream_timeout_and_replug_invalidate_old_handles() {
 
     let log = Log::default();
     let mut script = Script::new(&log);
-    script.native = Ok(true);
+    script.native = Ok(NativeInput::Usable);
     script.reads = [Ok(held().usb), Ok(vec![9]), Err(Error::Timeout)].into();
     let state = Mutex::new(service);
     let fault = serve(script, &state, &session).unwrap_err();
@@ -450,7 +459,7 @@ fn cold_start_native_stream_timeout_and_replug_invalidate_old_handles() {
     let (new_id, new_session) = service.usb_request().unwrap();
     assert_ne!(id, new_id);
     assert_eq!(
-        service.usb_report(&pending, Report::default(), true),
+        service.usb_report(&pending, Report::default(), NativeInput::Usable),
         Err(Error::Cancelled)
     );
     service.usb_failed(&pending, Error::Removed);
@@ -503,7 +512,7 @@ fn hotplug_initializes_then_unplug_clears_held_controls_and_power() {
 
     let log = Log::default();
     let mut script = Script::new(&log);
-    script.native = Ok(true);
+    script.native = Ok(NativeInput::Usable);
     script.reads.extend([Ok(held().usb), Err(Error::Removed)]);
 
     let state = Mutex::new(service);

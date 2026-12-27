@@ -1,4 +1,5 @@
 use super::{Config, Error, Input, Result, hidraw::Port};
+use crate::gamepad::NativeInput;
 use evdev::BusType;
 use rusb::{Context, DeviceHandle, Direction, TransferType, UsbContext};
 use rustix::{
@@ -60,12 +61,12 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn native_input(&self) -> Result<bool> {
+    fn native_input(&self) -> Result<NativeInput> {
         // Only inspect children of this HID instance. Never match by name
         // across /dev/input or count our own virtual output.
         let inputs = match fs::read_dir(self.port.hid.join("input")) {
             Err(e) if e.kind() == io::ErrorKind::NotFound && self.port.present() => {
-                return Ok(false);
+                return Ok(NativeInput::Unavailable);
             }
             other => other?,
         };
@@ -79,19 +80,19 @@ impl<'a> Reader<'a> {
                         BusType::BUS_USB,
                     )?
                 {
-                    return Ok(true);
+                    return Ok(NativeInput::Usable);
                 }
             }
         }
 
-        Ok(false)
+        Ok(NativeInput::Unavailable)
     }
 }
 
 impl Input for Reader<'_> {
     type Claim = Bulk;
 
-    fn native(&self) -> Result<bool> {
+    fn native(&self) -> Result<NativeInput> {
         self.native_input().map_err(|error| match error {
             Error::Denied => Error::NativeDenied,
             other => other,

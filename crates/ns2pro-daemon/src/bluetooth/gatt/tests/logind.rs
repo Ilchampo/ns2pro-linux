@@ -65,7 +65,9 @@ async fn logind_restart_recovers_without_a_resume_signal() {
     {
         let mut service = state.lock().unwrap();
         let report = ns2pro_protocol::decode_ble(PRO_UUID, &packet(PRO_UUID, "button-A")).unwrap();
-        service.bluetooth_report(&attempt, report, true).unwrap();
+        service
+            .bluetooth_report(&attempt, report, NativeInput::Usable)
+            .unwrap();
         assert_eq!(service.current.input.pressed, [Button::A]);
     }
 

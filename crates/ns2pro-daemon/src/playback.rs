@@ -6,7 +6,7 @@ use std::{
 use crate::{
     Mode,
     bluetooth::saved::Completion,
-    gamepad::{Gamepad, OutputError},
+    gamepad::{Gamepad, NativeInput, OutputError},
     usb,
 };
 use async_channel::Sender;
@@ -206,7 +206,7 @@ impl Playback {
         &mut self,
         session: &Session,
         report: Report,
-        native: bool,
+        native: NativeInput,
     ) -> Result<(), usb::Error> {
         if !self.usb_current(session) {
             return Err(usb::Error::Cancelled);
@@ -224,7 +224,7 @@ impl Playback {
                 .update_controller(&self.controller, self.usb.as_ref().map(|usb| usb.id));
         }
 
-        if let Err(error) = self.gamepad.update(&self.current, Some(native)) {
+        if let Err(error) = self.gamepad.update(&self.current, native) {
             let fault = usb::Error::from(error);
             self.usb_failed(session, fault);
             return Err(fault);
@@ -287,12 +287,12 @@ impl Playback {
 
             // An absent adapter can still recover through the bounded retry
             // path. Do not leave an idle virtual device during that wait.
-            let _ = self.gamepad.update(&self.current, None);
+            let _ = self.gamepad.update(&self.current, NativeInput::Unknown);
             self.retry_saved(id);
             return;
         }
 
-        let _ = self.gamepad.update(&self.current, None);
+        let _ = self.gamepad.update(&self.current, NativeInput::Unknown);
         self.notify();
     }
 
@@ -363,7 +363,7 @@ impl Playback {
         // The daemon command line gates replay output independently of USB.
         let result = self
             .gamepad
-            .update(&self.current, None)
+            .update(&self.current, NativeInput::Unknown)
             .map_err(replay_output_error);
         if let Err(error) = &result {
             eprintln!("ns2pro-daemon: {error}");

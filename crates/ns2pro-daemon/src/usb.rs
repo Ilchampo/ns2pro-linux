@@ -10,7 +10,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{gamepad::OutputError, playback::Playback};
+use crate::{
+    gamepad::{NativeInput, OutputError},
+    playback::Playback,
+};
 use ns2pro_core::{Report, Session};
 use ns2pro_dbus::{Device, Transport, UsbIssue};
 
@@ -92,7 +95,7 @@ trait Config {
 trait Input {
     type Claim: Config;
 
-    fn native(&self) -> Result<bool>;
+    fn native(&self) -> Result<NativeInput>;
     fn claim(&self) -> Result<Self::Claim>;
     fn read(&mut self, timeout: Duration, buffer: &mut [u8]) -> Result<usize>;
 }
@@ -157,7 +160,7 @@ fn next_report(
 fn stream(
     mut input: impl Input,
     current: impl Fn() -> bool,
-    mut publish: impl FnMut(Report, bool) -> Result<()>,
+    mut publish: impl FnMut(Report, NativeInput) -> Result<()>,
 ) -> Result<()> {
     // Fail early on access errors before sending any configuration commands.
     input.native()?;

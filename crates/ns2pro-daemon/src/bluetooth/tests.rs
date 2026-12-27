@@ -1,4 +1,5 @@
 use super::*;
+use crate::gamepad::NativeInput;
 use async_channel::{Receiver, Sender};
 use ns2pro_dbus::Snapshot;
 
@@ -314,8 +315,12 @@ fn valid_usb_during_discovery_stops_scan_and_ignores_late_advertisements() {
     let (_, session) = s.usb_request().unwrap();
     assert!(s.current.discovering);
 
-    s.usb_report(&session, ns2pro_core::Report::default(), true)
-        .unwrap();
+    s.usb_report(
+        &session,
+        ns2pro_core::Report::default(),
+        NativeInput::Usable,
+    )
+    .unwrap();
     s.discovery_event(token, found(2));
     assert!(!s.current.discovering);
     assert_eq!(s.current.devices, [wired]);
