@@ -101,7 +101,7 @@ adapter. Both replay buttons work even when USB and Bluetooth are unavailable.
 
 ## Test your controls
 
-![A stick, a D-pad and the Nintendo button layout with A highlighted](docs/images/controls.webp)
+![Switch 2 Pro Controller with C at the bottom center of the front panel. In the rear view, GR is on the left and GL is on the right.](docs/images/controls.webp)
 
 **Did that tap register?** Open **Input tester** and press a button.
 **Last press** keeps the button name visible after you let go.
@@ -109,8 +109,10 @@ adapter. Both replay buttons work even when USB and Bluetooth are unavailable.
 - **Move either stick.** The center is **X 0, Y 0**. Moving right increases X
   and moving up increases Y. Press the sticks to light up **L click** or **R click**.
 - **Hold a diagonal.** Two D-pad arrows light up together.
-- **Tap a button.** The matching Nintendo label lights up, including
-  **C**, **GL** and **GR** when the controller reports them.
+- **Tap a button.** Its label lights up when the controller reports the press.
+  Try **C** at the bottom center of the front panel. On the back, press **GL**
+  with your left hand and **GR** with your right.
+  [Nintendo’s diagram](https://en-americas-support.nintendo.com/app/answers/detail/a_id/68527) shows the full layout.
 
 ### Check the battery
 

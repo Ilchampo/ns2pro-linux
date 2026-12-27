@@ -18,7 +18,7 @@
       <stop offset="1" stop-color="#bbd9ff"/>
     </linearGradient>
     <path id="outline" d="M128 12C185 12 209 12 228 32C244 49 244 71 244 128S244 209 224 228C207 244 185 244 128 244S47 244 28 224C12 207 12 185 12 128S12 47 32 28C49 12 71 12 128 12Z"/>
-    <path id="pad" d="M91 70C109 70 112 75 128 75S147 70 165 70C189 70 198 94 204 120C212 155 213 180 196 184C181 188 169 171 155 156H101C87 171 75 188 60 184C43 180 44 155 52 120C58 94 67 70 91 70Z"/>
+    <path id="pad" d="M128 69C70 69 64 74 56 113C50 143 40 185 63 185C82 185 82 149 94 149H162C174 149 174 185 193 185C216 185 206 143 200 113C192 74 186 69 128 69Z"/>
   </defs>
 
   <use xlink:href="#outline" y="3" fill="#161e76" opacity=".22"/>
@@ -29,12 +29,15 @@
   <use xlink:href="#pad" y="8" fill="#1c3ab6" opacity=".7"/>
   <use xlink:href="#pad" y="5" fill="#85b1fb"/>
   <use xlink:href="#pad" fill="url(#porcelain)" stroke="white" stroke-width="2"/>
-  <path d="M70 114H104M87 97V131" fill="none" stroke="#17338c" stroke-width="13" stroke-linecap="round"/>
+
   <g fill="#17338c">
-    <circle cx="168" cy="96" r="8"/>
-    <circle cx="150" cy="114" r="8"/>
-    <circle cx="168" cy="132" r="8"/>
+    <circle cx="84" cy="100" r="13"/>
+    <circle cx="147" cy="124" r="13"/>
+    <path d="M92 124H116M104 112V136" stroke="#17338c" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="170" cy="86" r="6.5"/>
+    <circle cx="155" cy="100" r="6.5"/>
+    <circle cx="170" cy="114" r="6.5"/>
   </g>
-  <circle cx="186" cy="114" r="8" fill="#2379ff"/>
-  <rect x="118" y="135" width="20" height="6" rx="3" fill="#259aff"/>
+  <circle cx="185" cy="100" r="6.5" fill="#2379ff"/>
+  <rect x="123.5" y="133.5" width="9" height="9" rx="2" fill="#259aff"/>
 </svg>
