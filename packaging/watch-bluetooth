@@ -1,0 +1,47 @@
+#!/bin/bash
+# Display changes in the packaged daemon's redacted, read-only diagnostics.
+set -euo pipefail
+if (( EUID == 0 )); then
+    echo "Run in the desktop user's session." >&2
+    exit 1
+fi
+if (( $# > 1 )) || [[ $# == 1 && $1 != --once ]]; then
+    echo "Usage: watch-bluetooth [--once]" >&2
+    exit 1
+fi
+if [[ ! -x /usr/bin/ns2pro-daemon ]]; then
+    echo "Install the NS2Pro Linux preview first." >&2
+    exit 1
+fi
+
+# Keep the report limited to known state fields, even if diagnostics grow.
+snapshot() {
+    /usr/bin/ns2pro-daemon --diagnostics 2>/dev/null | awk '
+        /^bluez-service=(running|absent|unreachable)$/ ||
+        /^daemon=(running|unreachable)$/ ||
+        /^source=(Live|Replay)$/ ||
+        /^active=(unknown|disconnected|(Bluetooth|Usb) (connecting|connected))$/ ||
+        /^bluetooth=(Ready|Unavailable|PermissionDenied) scanning=(true|false) issue=(None|Some\((Unavailable|Missing|Disabled|Denied|Connect|Services|Characteristics|Subscribe|Initialize|Reports|Output|NativeDenied|OutputDenied|OutputMissing)\))$/ {
+            printf "%s%s", sep, $0
+            sep = " "
+        }
+    '
+}
+
+SECONDS=0
+previous=
+while true; do
+    if ! state=$(snapshot) || [[ -z $state ]]; then
+        echo "Cannot read the packaged diagnostics." >&2
+        exit 1
+    fi
+    if [[ $state != "$previous" ]]; then
+        printf '+%ss %s\n' "$SECONDS" "$state"
+        if [[ $state == *source=Replay* || $state == *active=Usb* ]]; then
+            echo "Discard this observation. Stop the demo and unplug USB." >&2
+        fi
+        previous=$state
+    fi
+    if [[ ${1:-} == --once ]]; then break; fi
+    sleep 1
+done

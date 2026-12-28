@@ -80,3 +80,6 @@ identical, owned by the test user and private.
 file="$HOME/.local/state/ns2pro-linux/bluetooth"
 cmp -s "$HOME/expected" "$file" && test "$(stat -c '%u:%a' "$file")" = "$(id -u):600"
 ```
+
+For wireless play, pairing and wake recovery with a physical controller,
+follow the [Bluetooth test](BLUETOOTH.md).
