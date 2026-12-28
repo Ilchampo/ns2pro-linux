@@ -5,18 +5,23 @@ the packaged app and the SDL client as the same regular desktop user.
 Keep Steam closed, disconnect other gamepads and prevent this controller
 from reconnecting over Bluetooth. Leave both **Demo** buttons alone.
 
+See the [first wired session](ILC-22-RESULTS.md) for the Debian 13
+results and open issues.
+
 ## Prepare the desktop
 
 Start with the [verified preview](README.md#install-and-try-the-demo). In a
-directory with one package, its checksum, [check-package](check-package)
-and [wired-sdl](wired-sdl), run the following commands. Check the checksum
-and source revision against your chosen build before installing.
+directory with one package, its checksum, [check-package](check-package),
+[wired-sdl](wired-sdl) and [pad-events.awk](pad-events.awk), run the following
+commands. Check the checksum and source revision against your chosen build
+before installing.
 
 ```sh
 sha256sum -c *.deb.sha256
 dpkg-deb -f ./*.deb Version Architecture X-Source-Revision
-sudo apt install ./*.deb libsdl2-tests procps
+sudo apt install ./*.deb libsdl2-tests procps mawk
 systemctl --user daemon-reload
+systemctl --user try-restart ns2pro-daemon.service
 dpkg-query -W ns2pro-linux libsdl2-tests libsdl2-2.0-0
 uname -rm
 ```
@@ -24,6 +29,22 @@ uname -rm
 Record the build, versions and cable in the results table. With the pad
 unplugged, run `bash wired-sdl` once. Expect zero controllers and zero
 joysticks. Close with Escape. Investigate a nonzero baseline before testing.
+
+## Watch device count at startup
+
+For each startup order, begin with the pad unplugged and the zero-device
+baseline confirmed. In a second terminal in `packaging/`, run this before
+attachment. Leave it running through the first valid input, then stop
+with Ctrl+C. For the second order, start it before plugging the pad in.
+
+```sh
+stdbuf -oL udevadm monitor --udev --subsystem-match=input --property | mawk -W interactive -f pad-events.awk
+```
+
+The filter counts added and removed joystick event nodes without printing
+identifiers. Record the peak and the count at first input. Investigate any
+second pad, even if temporary. Keep this observation pending if events are
+missing or the starting count was uncertain. Check gameplay with SDL below.
 
 ## Check both startup orders
 
@@ -109,6 +130,8 @@ screenshots with identifiers and unfiltered logs out of the report.
 | --- | --- | --- |
 | Daemon first, automatic connection | Pending | Pending |
 | Controller first, automatic connection | Pending | Pending |
+| Daemon first, peak count and count at first input | Pending | Pending |
+| Controller first, peak count and count at first input | Pending | Pending |
 | A, B, X, Y | Pending | Pending |
 | L, R, ZL, ZR | Pending | Pending |
 | −, +, Home, Capture | Pending | Pending |
