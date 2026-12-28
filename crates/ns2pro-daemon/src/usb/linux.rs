@@ -1,4 +1,5 @@
 use super::{Config, Error, Input, Result, hidraw::Port};
+use crate::gamepad::NativeInput;
 use evdev::BusType;
 use rusb::{Context, DeviceHandle, Direction, TransferType, UsbContext};
 use rustix::{
@@ -49,24 +50,27 @@ impl<'a> Reader<'a> {
             Mode::empty(),
         )
         .map_err(io::Error::from)?;
+
         if !port.present() {
             return Err(Error::Removed);
         }
+
         Ok(Self {
             port,
             hid: fd.into(),
         })
     }
 
-    fn native_input(&self) -> Result<bool> {
+    fn native_input(&self) -> Result<NativeInput> {
         // Only inspect children of this HID instance. Never match by name
         // across /dev/input or count our own virtual output.
         let inputs = match fs::read_dir(self.port.hid.join("input")) {
             Err(e) if e.kind() == io::ErrorKind::NotFound && self.port.present() => {
-                return Ok(false);
+                return Ok(NativeInput::Unavailable);
             }
             other => other?,
         };
+
         for input in inputs {
             for entry in fs::read_dir(input?.path())? {
                 let name = entry?.file_name();
@@ -76,18 +80,19 @@ impl<'a> Reader<'a> {
                         BusType::BUS_USB,
                     )?
                 {
-                    return Ok(true);
+                    return Ok(NativeInput::Usable);
                 }
             }
         }
-        Ok(false)
+
+        Ok(NativeInput::Unavailable)
     }
 }
 
 impl Input for Reader<'_> {
     type Claim = Bulk;
 
-    fn native(&self) -> Result<bool> {
+    fn native(&self) -> Result<NativeInput> {
         self.native_input().map_err(|error| match error {
             Error::Denied => Error::NativeDenied,
             other => other,
@@ -97,6 +102,7 @@ impl Input for Reader<'_> {
     fn read(&mut self, timeout: Duration, buffer: &mut [u8]) -> Result<usize> {
         let mut fds = [PollFd::new(&self.hid, PollFlags::IN)];
         let limit = timeout.try_into().map_err(|_| Error::Io)?;
+
         if poll(&mut fds, Some(&limit)).map_err(io::Error::from)? == 0 {
             return Err(Error::Timeout);
         }
@@ -106,6 +112,7 @@ impl Input for Reader<'_> {
         {
             return Err(Error::Removed);
         }
+
         match self.hid.read(buffer)? {
             0 => Err(Error::Removed),
             len => Ok(len),
@@ -118,10 +125,12 @@ impl Input for Reader<'_> {
             .iter()
             .find(|d| d.bus_number() == self.port.bus && d.address() == self.port.address)
             .ok_or(Error::Removed)?;
+
         let desc = device.device_descriptor()?;
         if (desc.vendor_id(), desc.product_id()) != (0x057e, 0x2069) {
             return Err(Error::Removed);
         }
+
         let config = device.active_config_descriptor()?;
         for interface in config.interfaces() {
             for alt in interface.descriptors() {
@@ -130,11 +139,13 @@ impl Input for Reader<'_> {
                     .endpoint_descriptors()
                     .filter(|e| e.transfer_type() == TransferType::Bulk)
                     .map(|e| (e.direction(), e.address()));
+
                 if let Some((rx, tx)) = bulk_pair(class, alt.setting_number(), endpoints) {
                     let handle = device.open()?;
                     if !self.port.present() {
                         return Err(Error::Removed);
                     }
+
                     // Never detach drivers or change the active configuration.
                     // rusb releases the claim on handle drop, including errors.
                     handle.claim_interface(alt.interface_number())?;
@@ -142,6 +153,7 @@ impl Input for Reader<'_> {
                 }
             }
         }
+
         Err(Error::Missing)
     }
 }
@@ -154,6 +166,7 @@ pub(super) fn bulk_pair(
     if class != (0xff, 0, 0) || alt != 0 {
         return None;
     }
+
     let (mut rx, mut tx) = (None, None);
     for (direction, address) in endpoints {
         match direction {
@@ -161,6 +174,7 @@ pub(super) fn bulk_pair(
             Direction::Out => tx = Some(address),
         }
     }
+
     Some((rx?, tx?))
 }
 
@@ -176,6 +190,7 @@ impl Config for Bulk {
     fn write(&mut self, packet: &[u8]) -> Result<usize> {
         Ok(self.handle.write_bulk(self.tx, packet, TRANSFER)?)
     }
+
     fn reply(&mut self, buffer: &mut [u8]) -> Result<usize> {
         Ok(self.handle.read_bulk(self.rx, buffer, TRANSFER)?)
     }

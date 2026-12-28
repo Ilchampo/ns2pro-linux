@@ -8,11 +8,15 @@ For [Debian permissions and troubleshooting](../../udev), run
 `cargo run --quiet --locked -p ns2pro-daemon -- --diagnostics` in the
 affected desktop session. Only share the reviewed report.
 
-The default daemon monitors USB and checks for a powered Bluetooth adapter.
-It scans for nearby devices only on request.
-Use `cargo run --locked -p ns2pro-daemon -- --replay-only` to skip device
-discovery. Both replay flags disable USB and BlueZ access. Only
-`--replay-uinput` sends simulated input to games.
+Use at most one flag. For example, run
+`cargo run --locked -p ns2pro-daemon -- --replay-only` for a hardware-free demo.
+
+| Flag | Behavior |
+| --- | --- |
+| None | Load saved preferences, claim the session bus name, then monitor USB and check for a powered Bluetooth adapter. Scan for nearby devices only on request. |
+| `--replay-only` | Run simulations without USB, BlueZ, saved preferences or game input. |
+| `--replay-uinput` | Skip USB, BlueZ and saved preferences. Send simulated input to games through a virtual gamepad during replay. |
+| `--diagnostics` | Print a read-only report and exit without starting the service. |
 
 ## Live USB preview
 
@@ -37,9 +41,11 @@ layout, commands and behavior with games still need hardware verification.
   See the upstream [USB driver](https://github.com/torvalds/linux/blob/v7.4/drivers/hid/hid-nintendo-switch2-usb.c),
   [command format](https://github.com/torvalds/linux/blob/v7.4/drivers/hid/hid-nintendo.h)
   and [initialization steps](https://github.com/torvalds/linux/blob/v7.4/drivers/hid/hid-nintendo.c).
-- The first valid [decoded report](../ns2pro-protocol) and successful output
-  selection establish readiness. The daemon rechecks native input while
-  streaming. Unplug, cancellation or a second without valid input clears
+- After the first valid [decoded report](../ns2pro-protocol), the daemon
+  checks for a native gamepad again before selecting output, even if the
+  controller was already streaming. Successful output selection establishes
+  readiness. The daemon repeats the check every 250 ms as reports arrive.
+  Unplug, cancellation or a second without valid input clears
   controls and battery and ends USB input. During a handoff the fallback
   stays open in a neutral state.
   **Disconnect** ends daemon processing. A native kernel gamepad can remain
@@ -97,8 +103,10 @@ reconnection. A live daemon restart, unexpected link loss or two seconds of
 silence starts recovery. On systems with logind, the daemon also watches
 [PrepareForSleep](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html)
 on the system bus. It clears held controls, battery data and the virtual pad
-on suspend, then waits for resume before retrying. Without logind, recovery
-relies on BlueZ link events and the report timeout.
+on suspend, then waits for resume before retrying. On startup and whenever
+logind changes owners, the daemon reads `PreparingForSleep` from the current
+owner. If logind disappears, the daemon drops the old sleep state and relies
+on BlueZ link events and the report timeout until logind returns.
 
 - During **Reconnecting**, wake the controller and check the adapter.
   The daemon probes for a powered adapter before each of up to three
@@ -118,9 +126,38 @@ The state file is `$XDG_STATE_HOME/ns2pro-linux/bluetooth`, defaulting to
 `~/.local/state/ns2pro-linux/bluetooth`. It contains private Bluetooth
 addresses and a manual or automatic flag. The daemon writes it with mode
 `0600` and never sends addresses over the controller interface. Keep it out
-of logs and bug reports. Missing state storage or invalid preferences allow
-in-memory use only. Check daemon logs and directory permissions if preferences
-do not survive a restart. Replay-only processes skip this file.
+of logs and bug reports. If the daemon cannot locate or load preferences at
+startup, it uses memory only. Replay-only processes skip this file.
+
+One background thread writes preferences in order. While it writes, the
+daemon can still process input, switch to USB and answer snapshot requests.
+The queue holds at most two additional snapshots. When full, it replaces the
+oldest automatic save with the newer decision. Shutdown drains the queue.
+
+**Disconnect** stops input immediately. **Forget** keeps the controller
+visible until the write succeeds. Both commands wait for their own result.
+While either save is pending, the daemon reports Busy for conflicting actions
+such as reconnecting or forgetting another controller.
+
+If a write fails, the last valid file stays intact. The daemon keeps the
+selection in memory and retries once the next Bluetooth session delivers
+valid input and gamepad output. **Disconnect** still stops recovery in memory
+and reports a save error if the change cannot be persisted. **Forget** reports
+an error and keeps the entry until removal succeeds. After fixing storage,
+reconnect and disconnect again to save manual mode, or retry **Forget**.
+Until a write succeeds, a restart restores the previous file.
+
+### Test logind replacement
+
+To exercise logind replacement without suspending the machine, run the daemon
+test with both bus addresses pointing at the same private bus.
+
+```sh
+dbus-run-session -- sh -ec '
+  export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+  cargo test --locked -p ns2pro-daemon --bin ns2pro-daemon -- --ignored
+'
+```
 
 ### Connection and hardware checks
 

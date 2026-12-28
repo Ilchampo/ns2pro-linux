@@ -1,5 +1,6 @@
 //! A one-shot, read-only report. Only project explicitly selected fields.
 //! Never print snapshots, device handles, free-form errors, logs or bus names.
+
 use async_io::Timer;
 use futures_lite::future;
 use ns2pro_dbus::{BluetoothIssue, ControllerProxy, SERVICE, Snapshot, UsbIssue};
@@ -17,6 +18,7 @@ fn version(value: &str) -> &str {
         && value
             .split(|c: char| c.is_ascii_digit() || ".-+~".contains(c))
             .all(|s| matches!(s, "" | "deb" | "amd" | "rc" | "u" | "preview" | "b"));
+
     if safe { value } else { "unrecognized" }
 }
 
@@ -24,6 +26,7 @@ fn package(name: &str) -> String {
     let result = Command::new("/usr/bin/dpkg-query")
         .args(["-W", "-f=${db:Status-Status} ${Version}", name])
         .output();
+
     match result {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
             .strip_prefix("installed ")
@@ -48,6 +51,7 @@ fn transport(state: &Snapshot, usb: Option<UsbIssue>, bluetooth: Option<Bluetoot
             }
         ),
     };
+
     format!(
         "source={:?}\nactive={active}\nusb={:?} issue={usb:?}\nbluetooth={:?} scanning={} issue={bluetooth:?}",
         state.source, state.usb, state.bluetooth, state.discovering
@@ -58,6 +62,7 @@ async fn daemon() -> Option<String> {
     let bus = Connection::session().await.ok()?;
     let dbus = DBusProxy::new(&bus).await.ok()?;
     let name = WellKnownName::from_static_str_unchecked(SERVICE);
+
     // Pin the running owner. Do not activate a daemon just to inspect it.
     let owner = dbus.get_name_owner(name.into()).await.ok()?;
     let proxy = ControllerProxy::builder(&bus)
@@ -66,6 +71,7 @@ async fn daemon() -> Option<String> {
         .build()
         .await
         .ok()?;
+
     let snapshot = proxy.get_snapshot().await.ok()?;
     let usb = proxy.get_usb_issue().await.ok().flatten();
     let bluetooth = proxy.get_bluetooth_issue().await.ok().flatten();
@@ -76,6 +82,7 @@ async fn bluez() -> Option<&'static str> {
     let bus = Connection::system().await.ok()?;
     let dbus = DBusProxy::new(&bus).await.ok()?;
     let name = WellKnownName::from_static_str_unchecked("org.bluez");
+
     Some(if dbus.name_has_owner(name.into()).await.ok()? {
         "running"
     } else {
@@ -97,8 +104,10 @@ pub fn print() {
     let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
     println!("kernel={}", version(&kernel));
     println!("bluez={}", package("bluez"));
+
     let (service, state) = async_io::block_on(future::zip(bounded(bluez()), bounded(daemon())));
     println!("bluez-service={}", service.unwrap_or("unreachable"));
+
     let output = match access("/dev/uinput", Access::READ_OK | Access::WRITE_OK) {
         Ok(()) => "read-write",
         Err(rustix::io::Errno::NOENT) => "missing",
@@ -106,6 +115,7 @@ pub fn print() {
         Err(_) => "unknown",
     };
     println!("uinput-access={output}");
+
     match state {
         Some(summary) => println!("daemon=running\n{summary}"),
         None => println!("daemon=unreachable\nactive=unknown"),
@@ -136,13 +146,16 @@ mod tests {
         state.input.pressed.push(Button::Capture);
         state.input.left = (-1234, 567);
         state.input.voltage_mv = Some(3612);
+
         assert_eq!(
             transport(&state, Some(UsbIssue::HidrawDenied), None),
             "source=Live\nactive=Bluetooth connected\nusb=Unavailable issue=Some(HidrawDenied)\nbluetooth=Unavailable scanning=false issue=None"
         );
+
         for safe in ["6.12.122+deb13-amd64", "5.82-1.1", "0.1.0~preview1-1"] {
             assert_eq!(version(safe), safe);
         }
+
         for private in ["6.12-private", "1.2\nserial", "11:22:33:44:55:66"] {
             assert_eq!(version(private), "unrecognized");
         }

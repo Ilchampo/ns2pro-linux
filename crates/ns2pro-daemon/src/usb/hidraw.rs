@@ -1,5 +1,6 @@
 //! Sorted hidraw class discovery, moved from the descriptor utility. Keep
 //! paths local to this worker. No serial numbers or device names are needed.
+
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -20,9 +21,11 @@ fn attribute(dir: &Path, name: &str) -> Option<String> {
 fn inspect(class: &Path) -> Option<Port> {
     let name = class.file_name()?.to_str()?;
     name.strip_prefix("hidraw")?.parse::<u32>().ok()?;
+
     let hid = class.join("device").canonicalize().ok()?;
     let interface = hid.parent()?;
     let usb = interface.parent()?;
+
     // Require the physical USB HID interface and the matching HID bus ID.
     // Neither uinput nor a Bluetooth HID with the same VID/PID qualifies.
     if attribute(usb, "idVendor")? != "057e"
@@ -37,6 +40,7 @@ fn inspect(class: &Path) -> Option<Port> {
     {
         return None;
     }
+
     Some(Port {
         node: Path::new("/dev").join(name),
         bus: attribute(usb, "busnum")?.parse().ok()?,
@@ -56,6 +60,7 @@ pub(super) fn list_hidraw_class(path: &Path) -> io::Result<Vec<Port>> {
     let mut ports: Vec<_> = fs::read_dir(path)?
         .filter_map(|entry| inspect(&entry.ok()?.path()))
         .collect();
+
     ports.sort_by(|a, b| a.node.cmp(&b.node));
     Ok(ports)
 }

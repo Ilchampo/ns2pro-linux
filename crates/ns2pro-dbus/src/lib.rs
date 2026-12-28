@@ -1,4 +1,5 @@
 #![doc = include_str!("../README.md")]
+
 mod state;
 pub use state::*;
 
@@ -18,6 +19,7 @@ pub enum ServiceError {
     Busy(String),
     InvalidState(String),
     Failed(String),
+
     #[zbus(error)]
     Bus(zbus::Error),
 }
@@ -31,12 +33,15 @@ pub trait Controller {
     fn get_snapshot(&self) -> Result<Snapshot, ServiceError>;
     fn get_usb_issue(&self) -> Result<Option<UsbIssue>, ServiceError>;
     fn get_bluetooth_issue(&self) -> Result<Option<BluetoothIssue>, ServiceError>;
+
     fn start_discovery(&self) -> Result<(), ServiceError>;
     fn stop_discovery(&self) -> Result<(), ServiceError>;
+
     fn connect(&self, id: u64) -> Result<(), ServiceError>;
     fn disconnect(&self) -> Result<(), ServiceError>;
     fn reconnect(&self, id: u64) -> Result<(), ServiceError>;
     fn forget(&self, id: u64) -> Result<(), ServiceError>;
+
     fn start_simulation(&self, transport: Transport) -> Result<(), ServiceError>;
     fn stop_simulation(&self) -> Result<(), ServiceError>;
 
@@ -48,12 +53,16 @@ pub trait Controller {
 pub enum ClientError {
     #[error("the NS2Pro service is not running")]
     Unavailable,
+
     #[error("the service owner changed or the bus closed")]
     OwnerLost,
+
     #[error("missed a controller update")]
     RevisionGap,
+
     #[error(transparent)]
     Service(#[from] ServiceError),
+
     #[error(transparent)]
     Bus(#[from] zbus::Error),
 }
@@ -77,19 +86,23 @@ impl Subscription {
             Err(fdo::Error::NameHasNoOwner(_)) => return Err(ClientError::Unavailable),
             Err(e) => return Err(zbus::Error::from(e).into()),
         };
+
         let owner_lost = dbus
             .receive_name_owner_changed_with_args(&[(0, SERVICE), (1, owner.as_str())])
             .await?;
+
         let proxy = ControllerProxy::builder(bus)
             .destination(owner.clone())?
             .build()
             .await?;
         let changes = proxy.receive_state_changed().await?;
         let snapshot = proxy.get_snapshot().await?;
+
         // The first owner lookup and installing the match are not atomic.
         if dbus.get_name_owner(name.into()).await.as_ref().ok() != Some(&owner) {
             return Err(ClientError::OwnerLost);
         }
+
         let revision = snapshot.revision;
         Ok((
             Self {
@@ -117,6 +130,7 @@ impl Subscription {
                 async { self.changes.next().await.ok_or(ClientError::OwnerLost) },
             )
             .await?;
+
             let snapshot = signal.args()?.snapshot;
             if snapshot.revision <= self.revision {
                 continue;
@@ -124,6 +138,7 @@ impl Subscription {
             if snapshot.revision != self.revision + 1 {
                 return Err(ClientError::RevisionGap);
             }
+
             self.revision = snapshot.revision;
             return Ok(snapshot);
         }

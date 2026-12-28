@@ -1,37 +1,167 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="480" height="300" viewBox="0 0 240 150">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="960" height="608" viewBox="-40 -6 444 281.2">
+  <title>Nintendo Switch 2 Pro Controller</title>
+  <desc>Front view with offset sticks, a cross-shaped D-pad and the square C button at the bottom center.</desc>
   <defs>
-    <linearGradient id="shell" x2="0.2" y2="1">
-      <stop stop-color="#55627b"/><stop offset=".45" stop-color="#30394e"/><stop offset="1" stop-color="#161d31"/>
+    <!-- The shoulder buttons sit above a single, uninterrupted graphite shell. -->
+    <linearGradient id="shoulder" x2=".2" y2="1">
+      <stop stop-color="#f9fafb"/>
+      <stop offset=".34" stop-color="#d8dbe0"/>
+      <stop offset=".8" stop-color="#a8acb3"/>
+      <stop offset="1" stop-color="#484c55"/>
     </linearGradient>
-    <radialGradient id="rubber" cx=".4" cy=".25" r=".78">
-      <stop stop-color="#46536b"/><stop offset="1" stop-color="#192133"/>
+    <radialGradient id="bridge" cx="182" cy="184" r="78" gradientUnits="userSpaceOnUse"
+                    gradientTransform="translate(0 161) scale(1 .125)">
+      <stop stop-color="#303136"/>
+      <stop offset="1" stop-color="#14151a"/>
     </radialGradient>
-    <path id="body" d="M62 22Q120 27 178 22C200 20 210 34 218 57C229 91 235 127 218 132Q200 139 178 108L158 93H82L62 108Q40 139 22 132C5 127 11 91 22 57C30 34 40 20 62 22Z"/>
-    <g id="stick">
-      <circle r="20" fill="#090e20" stroke="#647189" stroke-width="1.4"/>
-      <circle r="17" fill="none" stroke="#61e7d1" stroke-width="2"/>
-      <circle r="13.5" fill="url(#rubber)" stroke="#59647a"/>
-      <circle r="10" fill="none" stroke="#101726" stroke-width="1.5"/>
+    <linearGradient id="handle" x1=".01" y1=".45" x2=".86" y2=".64">
+      <stop stop-color="#121317"/>
+      <stop offset=".16" stop-color="#2d3036"/>
+      <stop offset=".32" stop-color="#484b52"/>
+      <stop offset=".66" stop-color="#23252b"/>
+      <stop offset="1" stop-color="#121318"/>
+    </linearGradient>
+    <linearGradient id="grip" x2="0" y2="1">
+      <stop stop-color="#14161a" stop-opacity="0"/>
+      <stop offset=".76" stop-color="#14161a" stop-opacity=".59"/>
+      <stop offset=".92" stop-color="#24262c" stop-opacity=".87"/>
+      <stop offset="1" stop-color="#42454e"/>
+    </linearGradient>
+    <radialGradient id="face" cx=".5" cy="1" r="1.04">
+      <stop stop-color="#15161b"/>
+      <stop offset=".58" stop-color="#303339"/>
+      <stop offset=".86" stop-color="#4a4e55"/>
+      <stop offset=".95" stop-color="#6b6f76"/>
+      <stop offset="1" stop-color="#32353c"/>
+    </radialGradient>
+    <radialGradient id="shadow">
+      <stop stop-color="#060b20" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#060b20" stop-opacity="0"/>
+    </radialGradient>
+
+    <g id="shoulder-button">
+      <path d="M39 34C48 11 68 1 106 1C116 1 121 3 128 8L123 17Z"
+            fill="url(#shoulder)" stroke="#979ba4" stroke-width=".65"/>
+      <path d="M43 26Q63 2 108 3" fill="none" stroke="white" opacity=".65"/>
     </g>
-    <circle id="key" r="7.4" fill="#121a2e" stroke="#63718a" stroke-width="1.2"/>
+    <path id="handle-shape" d="M43 30C31 37 28 50 23 72C16 103 8 152 3 184C-3 222 0 246 19 256C31 262 45 262 56 250C68 237 77 212 87 194C90 187 93 184 105 184L109 158Z"/>
+    <g id="left-grip">
+      <use xlink:href="#handle-shape" fill="url(#handle)"/>
+      <use xlink:href="#handle-shape" fill="url(#grip)"/>
+    </g>
+
+    <!-- Recessed stick wells, silver collars and lightly concave rubber caps. -->
+    <linearGradient id="well" x2=".05" y2="1">
+      <stop stop-color="#787d82"/>
+      <stop offset=".22" stop-color="#35383e"/>
+      <stop offset=".63" stop-color="#15161b"/>
+      <stop offset="1" stop-color="#2e3036"/>
+    </linearGradient>
+    <linearGradient id="collar" x2=".2" y2="1">
+      <stop stop-color="#e0e2e4"/>
+      <stop offset=".31" stop-color="#969aa0"/>
+      <stop offset=".72" stop-color="#585a60"/>
+      <stop offset="1" stop-color="#2c2e32"/>
+    </linearGradient>
+    <linearGradient id="cap" x1=".35" x2=".55" y2="1">
+      <stop stop-color="#55585f"/>
+      <stop offset=".5" stop-color="#303339"/>
+      <stop offset="1" stop-color="#18191e"/>
+    </linearGradient>
+    <radialGradient id="thumb" cx=".5" cy=".96" r=".98">
+      <stop stop-color="#494c52"/>
+      <stop offset=".7" stop-color="#313339"/>
+      <stop offset="1" stop-color="#191a1f"/>
+    </radialGradient>
+    <g id="stick">
+      <circle cy="5" r="42" fill="url(#shadow)"/>
+      <circle r="36" fill="url(#well)"/>
+      <circle cy="1" r="31" fill="#1a1c21" stroke="#202126"/>
+      <circle r="28" fill="url(#cap)" stroke="#101116" stroke-width="1.5"/>
+      <circle r="23.5" fill="url(#collar)" stroke="#16171b" stroke-width=".8"/>
+      <circle r="21" fill="url(#cap)" stroke="#25262b" stroke-width=".8"/>
+      <circle r="16.5" fill="url(#thumb)" stroke="#14151a"/>
+      <path d="M-15 9A17.5 17.5 0 0 0 15 9" fill="none" stroke="#62666d"/>
+    </g>
+
+    <g id="button">
+      <circle cy="4" r="19" fill="url(#shadow)"/>
+      <circle cy=".7" r="15.5" fill="#0b0c10"/>
+      <circle cy="-.5" r="14" fill="url(#cap)" stroke="#15161a" stroke-width=".7"/>
+      <path d="M-12 -7A13.6 13.6 0 0 1 12 -7" fill="none" stroke="#787c83" stroke-width=".7"/>
+    </g>
+    <g id="square">
+      <rect x="-8.2" y="-7.8" width="16.4" height="16.4" rx="2.2" fill="#0d0e11" stroke="#3d4047" stroke-width=".7"/>
+      <rect x="-7" y="-7" width="14" height="14" rx="1.6" fill="url(#cap)"/>
+    </g>
+    <path id="cross" d="M-8 -26H8V-8H26V8H8V26H-8V8H-26V-8H-8Z" stroke-linejoin="round"/>
+    <path id="arrow" d="M0 -20L2.6 -16H-2.6Z" fill="#a1a5ac"/>
   </defs>
-  <g transform="rotate(-9 120 75)">
-    <use xlink:href="#body" y="9" fill="#071127" opacity=".45"/>
-    <path d="M33 36Q36 9 79 17L81 31M207 36Q204 9 161 17L159 31" fill="#10172b" stroke="#8993ab" stroke-width="1.5"/>
-    <use xlink:href="#body" y="4" fill="#0c1429"/>
-    <use xlink:href="#body" fill="url(#shell)" stroke="#8797b0" stroke-width="1.2"/>
-    <path d="M25 66L47 79L71 98M215 66L193 79L169 98" fill="none" stroke="#161d31" stroke-width="1.6"/>
-    <use xlink:href="#stick" x="56" y="52"/>
-    <use xlink:href="#stick" x="154" y="82"/>
-    <path d="M80 67h10v10h10v10H90v10H80V87H70V77H80Z" fill="#11192a" stroke="#65728a" stroke-linejoin="round"/>
-    <path d="M89 43h9m44 0h9m-4.5-4.5v9" stroke="#c3cddb" stroke-width="2.4" stroke-linecap="round"/>
-    <circle cx="120" cy="56" r="6" fill="#161f30" stroke="#97a5bd"/>
-    <rect x="113" y="81" width="14" height="2" rx="1" fill="#54ead0"/>
-    <use xlink:href="#key" x="185" y="36"/><use xlink:href="#key" x="185" y="68"/>
-    <use xlink:href="#key" x="169" y="52"/><use xlink:href="#key" x="201" y="52"/>
-    <g fill="#d4deeb" font-family="sans-serif" font-size="8" font-weight="bold" text-anchor="middle">
-      <text x="185" y="39">X</text><text x="185" y="71">B</text>
-      <text x="169" y="55">Y</text><text x="201" y="55">A</text>
+
+  <ellipse cx="182" cy="189" rx="138" ry="20" fill="url(#shadow)" opacity=".46"/>
+  <ellipse cx="37" cy="258" rx="58" ry="16" fill="url(#shadow)"/>
+  <ellipse cx="327" cy="258" rx="58" ry="16" fill="url(#shadow)"/>
+
+  <path d="M110 13L126 7Q182 3 238 7L254 13Z" fill="url(#shoulder)" stroke="#a5a9b0" stroke-width=".7"/>
+  <use xlink:href="#shoulder-button"/>
+  <use xlink:href="#shoulder-button" transform="translate(364) scale(-1 1)"/>
+
+  <path d="M35 41C55 12 100 8 182 8S309 12 329 41L349 136L279 184H85L15 136Z" fill="url(#bridge)"/>
+  <use xlink:href="#left-grip"/>
+  <use xlink:href="#left-grip" transform="translate(364) scale(-1 1)"/>
+  <path d="M182 9C104 9 69 12 41 32C23 64 42 127 76 163Q86 174 105 174H259Q278 174 288 163C322 127 341 64 323 32C295 12 260 9 182 9Z"
+        fill="url(#face)" stroke="#111215" stroke-opacity=".8" stroke-width=".85"/>
+  <path d="M43 32C69 13 109 10 182 10S295 13 321 32" fill="none" stroke="#a8adb5" stroke-opacity=".55"/>
+
+  <!-- The tone-on-tone print is centered between minus and plus. -->
+  <g fill="#16181d" opacity=".88">
+    <path fill-rule="evenodd" d="M169 21H163Q157.5 21 157.5 27V40Q157.5 46 163 46H169ZM167 23H163Q159.5 23 159.5 27V40Q159.5 44 163 44H167Z"/>
+    <circle cx="163.5" cy="28" r="2.25"/>
+    <path fill-rule="evenodd" d="M172 21H177Q182.5 21 182.5 27V40Q182.5 46 177 46H172ZM180 36A2.6 2.6 0 1 0 174.8 36A2.6 2.6 0 1 0 180 36"/>
+    <path d="M186 24Q190 20 196 20.5C206 20.5 208 29 202 35L196 40H206V46H186V41L197 31C201 27 196 24 190 29Z"/>
+    <g text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-weight="bold">
+      <text x="182" y="55" font-size="5.9" letter-spacing="1.25">NINTENDO</text>
+      <text x="182" y="64" font-size="9.5" letter-spacing=".35">SWITCH</text>
     </g>
   </g>
+
+  <use xlink:href="#stick" x="83" y="79"/>
+  <use xlink:href="#stick" x="226" y="131"/>
+
+  <!-- The four direction marks point outward on a single cross. -->
+  <g transform="translate(129 130)">
+    <use xlink:href="#cross" y="1" fill="#0d0d11" stroke="#0a0a0e" stroke-width="6"/>
+    <use xlink:href="#cross" fill="url(#cap)" stroke="#50535a" stroke-width="1.6"/>
+    <use xlink:href="#arrow"/>
+    <use xlink:href="#arrow" transform="rotate(90)"/>
+    <use xlink:href="#arrow" transform="rotate(180)"/>
+    <use xlink:href="#arrow" transform="rotate(270)"/>
+  </g>
+
+  <!-- X above B, Y to the left of A. -->
+  <g transform="translate(276 79)">
+    <use xlink:href="#button" y="-25"/>
+    <use xlink:href="#button" x="-29"/>
+    <use xlink:href="#button" x="29"/>
+    <use xlink:href="#button" y="25"/>
+    <g fill="none" stroke="#c4c6cb" stroke-linejoin="round" stroke-width="1.35">
+      <path d="M-4.7 -31L4.7 -20M4.7 -31L-4.7 -20"/>
+      <path d="M-34 -6L-29 0L-24 -6M-29 0V5"/>
+      <path d="M23.5 5L29 -6L34.5 5M25.5 1H32.5"/>
+      <path d="M-4 19V30H1C6 30 6 24.5 1 24.5C5.5 24.5 5.5 19 1 19ZM-4 24.5H1"/>
+    </g>
+  </g>
+
+  <use xlink:href="#button" transform="translate(138 51) scale(.62)"/>
+  <use xlink:href="#button" transform="translate(226 51) scale(.62)"/>
+  <path d="M133 51H143M221 51H231M226 46V56" stroke="#08090d" stroke-width="2.4"/>
+
+  <use xlink:href="#square" x="160" y="79"/>
+  <circle cx="160" cy="79" r="5" fill="#26292f" stroke="#15161b" stroke-width=".7"/>
+  <use xlink:href="#button" transform="translate(204 79) scale(.66)"/>
+  <circle cx="204" cy="79" r="9" fill="none" stroke="#60646b"/>
+  <path d="M198 79L204 74L210 79H208V83H200V79Z" fill="#111215"/>
+  <use xlink:href="#square" x="182" y="158"/>
+  <path d="M185 155A4.2 4.2 0 1 0 185 161" fill="none" stroke="#09090d" stroke-width="2.1"/>
 </svg>

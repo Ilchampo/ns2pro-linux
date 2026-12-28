@@ -5,6 +5,7 @@ fn held_inputs() -> Report {
     for button in [Button::A, Button::C, Button::GL, Button::GR] {
         buttons.set(button, true);
     }
+
     Report {
         buttons,
         dpad: DPad::DownLeft,
@@ -23,6 +24,7 @@ fn held_inputs() -> Report {
 fn extra_buttons_are_independent() {
     let mut buttons = held_inputs().buttons;
     buttons.set(Button::GL, false);
+
     assert!(!buttons.contains(Button::GL));
     assert!(buttons.contains(Button::C));
     assert!(buttons.contains(Button::GR));
@@ -41,6 +43,7 @@ fn power_preserves_unknown_empty_and_the_reported_scale() {
     assert_ne!(Some(empty), unknown.level);
     assert_eq!(empty.remaining(), 0);
     assert_eq!(empty.capacity(), 4);
+
     assert_eq!(BatteryLevel::new(5, 4), None);
     assert_eq!(BatteryLevel::new(0, 0), None);
 }
@@ -49,6 +52,7 @@ fn power_preserves_unknown_empty_and_the_reported_scale() {
 fn readiness_requires_input_and_each_report_replaces_the_previous_one() {
     let mut controller = Controller::default();
     assert_eq!(controller.connection(), Connection::Disconnected);
+
     let session = controller.begin(Transport::Usb);
     assert_eq!(
         controller.connection(),
@@ -81,10 +85,12 @@ fn every_terminal_event_clears_input_and_rejects_late_reports() {
         let mut controller = Controller::default();
         let session = controller.begin(Transport::Bluetooth);
         assert!(controller.apply(&session, Event::Report(held_inputs())));
+
         assert!(controller.apply(&session, event));
         assert!(!controller.apply(&session, Event::Report(held_inputs())));
 
         assert_eq!(controller.connection(), Connection::Disconnected);
+
         let report = controller.report();
         assert_eq!(report.buttons, Buttons::default());
         assert_eq!(report.dpad, DPad::Neutral);
@@ -108,6 +114,7 @@ fn failed_initialization_cannot_complete_during_a_retry() {
         Connection::Connecting(Transport::Bluetooth)
     );
     assert_eq!(controller.report(), Report::default());
+
     assert!(controller.apply(&retry, Event::Report(held_inputs())));
     assert!(!controller.apply(&first, Event::TimedOut));
     assert_eq!(
@@ -126,8 +133,10 @@ fn switching_transports_releases_controls_and_ignores_the_old_source() {
     let wired = controller.begin(Transport::Usb);
     assert_eq!(controller.report(), Report::default());
     assert!(controller.apply(&wired, Event::Report(Report::default())));
+
     assert!(!controller.apply(&wireless, Event::Report(held_inputs())));
     assert!(!controller.apply(&wireless, Event::Disconnected));
+
     assert_eq!(controller.report(), Report::default());
     assert_eq!(
         controller.connection(),

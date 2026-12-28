@@ -1,5 +1,8 @@
 use std::{
+    fs,
     io::{BufRead, BufReader, Read},
+    os::unix::fs::PermissionsExt,
+    path::Path,
     process::{Child, Command, Stdio},
     time::Duration,
 };
@@ -31,6 +34,7 @@ impl Process {
                 .spawn()
                 .unwrap(),
         );
+
         let mut address = String::new();
         BufReader::new(bus.0.stdout.take().unwrap())
             .read_line(&mut address)
@@ -39,11 +43,13 @@ impl Process {
         (bus, address.trim().to_owned())
     }
 
-    fn daemon(address: &str) -> Self {
+    fn daemon(address: &str, state_home: &Path, args: &[&str]) -> Self {
         Self(
             Command::new(env!("CARGO_BIN_EXE_ns2pro-daemon"))
-                .arg("--replay-only")
+                .args(args)
+                .env("XDG_STATE_HOME", state_home)
                 .env("DBUS_SESSION_BUS_ADDRESS", address)
+                .env("DBUS_SYSTEM_BUS_ADDRESS", address)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
@@ -55,13 +61,14 @@ impl Process {
         kill_process(Pid::from_child(&self.0), signal).unwrap();
     }
 
-    async fn expect_exit(mut self, success: bool, expected_log: &str) {
+    async fn expect_exit(mut self, code: i32, expected_log: &str) {
         let status = loop {
             if let Some(status) = self.0.try_wait().unwrap() {
                 break status;
             }
             Timer::after(Duration::from_millis(10)).await;
         };
+
         let mut stdout = String::new();
         let mut stderr = String::new();
         self.0
@@ -76,7 +83,8 @@ impl Process {
             .unwrap()
             .read_to_string(&mut stderr)
             .unwrap();
-        assert_eq!(status.success(), success, "{status} {stderr}");
+
+        assert_eq!(status.code(), Some(code), "{status} {stderr}");
         assert!(stdout.is_empty());
         assert_eq!(stderr, expected_log);
     }
@@ -86,13 +94,19 @@ async fn connect(address: &str) -> Connection {
     Builder::address(address).unwrap().build().await.unwrap()
 }
 
-async fn start(address: &str, bus: &Connection) -> (Process, Subscription) {
+async fn start_replay(
+    address: &str,
+    bus: &Connection,
+    state_home: &Path,
+    flag: &str,
+) -> (Process, Subscription) {
     let dbus = DBusProxy::new(bus).await.unwrap();
     let mut owners = dbus
         .receive_name_owner_changed_with_args(&[(0, SERVICE)])
         .await
         .unwrap();
-    let daemon = Process::daemon(address);
+
+    let daemon = Process::daemon(address, state_home, &[flag]);
     while owners
         .next()
         .await
@@ -102,8 +116,9 @@ async fn start(address: &str, bus: &Connection) -> (Process, Subscription) {
         .new_owner()
         .is_none()
     {}
+
     let (subscription, initial) = Subscription::open(bus).await.unwrap();
-    assert_eq!(initial, Snapshot::default());
+    assert_eq!(initial, Snapshot::default(), "{flag} restored live state");
     (daemon, subscription)
 }
 
@@ -117,17 +132,34 @@ fn daemon_lifecycle_on_a_private_bus() {
 }
 
 async fn exercise(address: &str, private_bus: Process) {
+    // A live daemon would expose this saved controller in its initial snapshot.
+    let home = std::env::temp_dir().join(format!("ns2pro-session-{}", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let dir = home.join("ns2pro-linux");
+    fs::create_dir(&dir).unwrap();
+
+    let file = dir.join("bluetooth");
+    let saved = "manual 07:07:07:07:07:07\n";
+    fs::write(&file, saved).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+
     let bus = connect(address).await;
-    let (daemon, mut observer) = start(address, &bus).await;
-    Process::daemon(address)
-        .expect_exit(false, "ns2pro-daemon: service already running\n")
-        .await;
+    let (daemon, mut observer) = start_replay(address, &bus, &home, "--replay-only").await;
+
+    // Both live and replay startup must fail before starting device workers.
+    for args in [&[][..], &["--replay-only"]] {
+        Process::daemon(address, &home, args)
+            .expect_exit(1, "ns2pro-daemon: service already running\n")
+            .await;
+    }
+
     let proxy = observer.commands();
     assert_eq!(proxy.get_usb_issue().await.unwrap(), None);
     assert_eq!(
         proxy.get_bluetooth_issue().await.unwrap(),
         Some(ns2pro_dbus::BluetoothIssue::Unavailable)
     );
+
     assert!(matches!(
         proxy.start_discovery().await,
         Err(ServiceError::Unavailable(_))
@@ -155,6 +187,7 @@ async fn exercise(address: &str, private_bus: Process) {
         .unwrap();
     let first = observer.next_change().await.unwrap();
     assert_eq!(first.source, Source::Replay);
+
     observer.commands().stop_simulation().await.unwrap();
     let stopped = observer.commands().get_snapshot().await.unwrap();
     assert_eq!(stopped.source, Source::Live);
@@ -174,8 +207,10 @@ async fn exercise(address: &str, private_bus: Process) {
         .pressed
         .contains(&Button::A)
     {}
+
     daemon.signal(Signal::TERM);
-    daemon.expect_exit(true, "").await;
+    daemon.expect_exit(0, "").await;
+
     // Depending on bus delivery, owner loss may precede the queued neutral state.
     loop {
         match observer.next_change().await {
@@ -188,14 +223,19 @@ async fn exercise(address: &str, private_bus: Process) {
         Subscription::open(&bus).await,
         Err(ClientError::Unavailable)
     ));
-    let (restarted, _fresh) = start(address, &bus).await;
-    restarted.signal(Signal::INT);
-    restarted.expect_exit(true, "").await;
 
-    let (last, _client) = start(address, &bus).await;
+    // Starting this mode alone must not create a virtual gamepad.
+    let (restarted, _fresh) = start_replay(address, &bus, &home, "--replay-uinput").await;
+    restarted.signal(Signal::INT);
+    restarted.expect_exit(0, "").await;
+
+    let (last, _client) = start_replay(address, &bus, &home, "--replay-only").await;
     drop(private_bus);
-    last.expect_exit(false, "ns2pro-daemon: lost session bus ownership\n")
+    last.expect_exit(1, "ns2pro-daemon: lost session bus ownership\n")
         .await;
+
+    assert_eq!(fs::read_to_string(file).unwrap(), saved);
+    fs::remove_dir_all(home).unwrap();
 }
 
 async fn check_session(address: &str, observer: &mut Subscription, transport: Transport) {
@@ -224,15 +264,18 @@ async fn check_session(address: &str, observer: &mut Subscription, transport: Tr
         revision: initial.revision + expected.len() as u64 + 1,
         ..Snapshot::default()
     };
+
     for (step, expected_state) in expected {
         let state = observer.next_change().await.unwrap();
         assert_eq!(state, expected_state, "{transport:?} at {step}");
+
         if !joined && state.input.pressed.contains(&Button::A) {
             joined = true;
             let late = connect(address).await;
             let (client, snapshot) = Subscription::open(&late).await.unwrap();
             assert_eq!(snapshot.source, Source::Replay);
             assert!(snapshot.revision >= state.revision);
+
             assert!(matches!(
                 client.commands().start_simulation(transport).await,
                 Err(ServiceError::Busy(_))
@@ -243,9 +286,33 @@ async fn check_session(address: &str, observer: &mut Subscription, transport: Tr
             ));
         }
     }
+
     assert!(joined);
     assert_eq!(observer.next_change().await.unwrap(), idle);
     assert_eq!(observer.commands().get_snapshot().await.unwrap(), idle);
+}
+
+#[test]
+fn invalid_arguments_print_usage_and_exit_with_failure() {
+    for args in [
+        &["--unknown"][..],
+        &["--replay-only", "--replay-uinput"],
+        &["--replay-uinput", "--replay-uinput"],
+        &["--diagnostics", "--replay-only"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_ns2pro-daemon"))
+            .args(args)
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
+            .output()
+            .unwrap();
+
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            output.stderr,
+            b"Usage: ns2pro-daemon [--replay-only | --replay-uinput | --diagnostics]\n"
+        );
+    }
 }
 
 #[test]
@@ -257,8 +324,10 @@ fn diagnostics_tolerate_missing_services_and_omit_bus_details() {
         .env("DBUS_SYSTEM_BUS_ADDRESS", &address)
         .output()
         .unwrap();
+
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
+
     let report = String::from_utf8(output.stdout).unwrap();
     for field in [
         "ns2pro-linux=",

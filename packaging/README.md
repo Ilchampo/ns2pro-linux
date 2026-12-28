@@ -1,7 +1,8 @@
 # Debian 13 amd64 preview
 
-**Physical controller validation is pending.** The desktop app and demo
-are available for testing. USB and Bluetooth gameplay remain experimental.
+The Debian package includes the NS2Pro Linux desktop app and its background
+service. Use your own controller or explore the input tester with either
+built-in demo.
 
 ## Install and try the demo
 
@@ -9,10 +10,11 @@ Download the **debian-13-amd64-preview** artifact from a successful
 [main workflow run](https://github.com/Ilchampo/ns2pro-linux/actions/workflows/ci.yml?query=branch%3Amain).
 Extract the ZIP into an empty directory and open a terminal there. Check
 that the source revision matches the full commit of that run. The SHA-256
-file checks the package bytes for corruption. Obtain both from a trusted run.
+files check the package and the separate power monitor for corruption.
+Obtain both from the same trusted run.
 
 ```sh
-sha256sum -c *.deb.sha256
+sha256sum -c *.deb.sha256 watch-power.sha256
 dpkg-deb --field ./*.deb Version X-Source-Revision Depends
 sudo apt install ./*.deb
 ```
@@ -27,13 +29,21 @@ or run `systemctl --user daemon-reload` as the desktop user.
 Open **NS2Pro Linux** in the applications menu. The window asks the session
 bus to start `ns2pro-daemon.service` on demand. No login autostart is needed.
 Without a controller, select **USB replay** or **Bluetooth replay** under
-**Demo**. Look for **SIMULATED** and open **Input tester** to see the
-buttons and sticks. The demo creates no virtual device. **Stop replay**
+**Demo**. The app opens **Input tester** automatically. Look for
+**SIMULATED** above the battery reading and watch the buttons and sticks
+respond. The demo creates no virtual device. **Stop replay**
 returns to live mode. Closing the window leaves the daemon running.
 
 Run `ns2pro-daemon --diagnostics` in the same session to check the package,
 kernel, BlueZ and transport status. The installed source revision is in
 `/usr/share/doc/ns2pro-linux/BUILD-INFO`.
+
+The optional `watch-power` tool in the CI archive reads the running daemon
+as your desktop user. APT installs only the package. After verification,
+run `chmod u+x watch-power` if needed, then `./watch-power` to follow power
+changes until Ctrl+C. A single `./watch-power --once` returns 0 for usable
+live telemetry, 1 for an unavailable, simulated or invalid reading, and 2
+for incorrect arguments.
 
 ## Upgrade or uninstall
 
@@ -110,4 +120,6 @@ with `Cargo.lock`, checks the desktop entry and rules, and uses
 `packaging/debian/changelog` is followed by the commit timestamp in seconds.
 Find the versioned package and matching checksum in `target/preview/`.
 Use the matching pair from the intended revision if that directory contains
-multiple builds. The install commands above assume a single pair.
+multiple builds. For a local package alone, verify just its `.deb.sha256`
+file. CI also builds the monitor with
+`cargo build --locked --release -p ns2pro-dbus --example watch-power`.

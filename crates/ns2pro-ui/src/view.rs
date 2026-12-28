@@ -1,8 +1,11 @@
-use gtk::{Align, Box, Button, DropDown, Label, Orientation::*, ProgressBar, prelude::*};
-use ns2pro_dbus::{Availability, Device, Snapshot, Source, Transport};
+use gtk::{Align, Box, Button, DropDown, Image, Label, Orientation::*, ProgressBar, prelude::*};
+use ns2pro_dbus::{Device, Snapshot, Source};
 
 use crate::model::{self, Action, Controls, transport_name};
 use crate::tester::Tester;
+
+mod guidance;
+pub use guidance::Guidance;
 
 fn label(text: &str, style: &str) -> Label {
     let label = Label::new(Some(text));
@@ -18,110 +21,118 @@ fn row() -> Box {
     row
 }
 
-struct Guide {
-    title: Label,
-    detail: Label,
+fn symbol(name: &str) -> Image {
+    let icon = Image::from_icon_name(name);
+    icon.set_pixel_size(20);
+    icon.set_valign(Align::Center);
+    icon.add_css_class("symbol");
+    icon
 }
 
-impl Guide {
-    fn new(parent: &Box, icon: &str) -> Self {
-        let row = row();
-        let image = gtk::Image::from_icon_name(icon);
-        image.set_pixel_size(24);
-        row.append(&image);
-        let words = Box::new(Vertical, 3);
-        let title = label("", "heading");
-        let detail = label("", "subtle");
-        words.append(&title);
-        words.append(&detail);
-        row.append(&words);
-        parent.append(&row);
-        Self { title, detail }
+fn header(pages: &gtk::Stack) -> gtk::HeaderBar {
+    let bar = gtk::HeaderBar::new();
+    let brand = Box::new(Horizontal, 6);
+    let svg = include_bytes!("../../../packaging/io.github.Ilchampo.NS2Pro.svg");
+    if let Ok(icon) = gtk::gdk_pixbuf::Pixbuf::from_read(&svg[..]) {
+        let image = Image::from_pixbuf(Some(&icon));
+        image.set_pixel_size(32);
+        brand.append(&image);
     }
+    brand.append(&label("NS2Pro", "brand"));
+    bar.pack_start(&brand);
 
-    fn show(&self, transport: Transport, availability: Availability) {
-        let status = match availability {
-            Availability::Ready => "Ready",
-            Availability::Unavailable => "Unavailable",
-            Availability::PermissionDenied => "Permission denied",
-        };
-        self.title
-            .set_text(&format!("{}  ·  {status}", transport_name(transport)));
-        self.detail
-            .set_text(model::guidance(transport, availability));
-    }
+    let switcher = gtk::StackSwitcher::new();
+    switcher.set_stack(Some(pages));
+    switcher.add_css_class("tabs");
+    bar.set_title_widget(Some(&switcher));
+    bar
+}
+
+fn controller() -> Option<gtk::Overlay> {
+    let svg = include_bytes!("controller.svg");
+    let pixels = gtk::gdk_pixbuf::Pixbuf::from_read(&svg[..]).ok()?;
+    let art = gtk::Picture::for_pixbuf(&pixels);
+    art.set_content_fit(gtk::ContentFit::Contain);
+    art.set_alternative_text(Some("Switch 2 Pro Controller"));
+
+    // Retain the high-resolution artwork without imposing its pixel size on the window.
+    let frame = gtk::Overlay::new();
+    frame.add_css_class("controller");
+    frame.add_overlay(&art);
+    Some(frame)
 }
 
 pub struct View {
+    pub pages: gtk::Stack,
     pub tester: Tester,
     pub source: Label,
     pub status: Label,
-    pub battery: Label,
-    meter: ProgressBar,
+    pub power: Power,
     pub notice: Label,
-    usb: Guide,
-    bluetooth: Guide,
-    pub usb_issue: std::cell::Cell<Option<ns2pro_dbus::UsbIssue>>,
-    pub bluetooth_issue: std::cell::Cell<Option<ns2pro_dbus::BluetoothIssue>>,
-    pub empty: Label,
-    selection: Box,
-    pub devices: DropDown,
-    pub scan: Button,
-    pub connection: Button,
-    pub forget: Button,
-    pub cancel: Button,
-    pub play_usb: Button,
-    pub play_ble: Button,
-    pub stop: Button,
+    pub actions: Actions,
+    pub guidance: Guidance,
+    pub replay: Replay,
 }
 
 impl View {
     pub fn new(window: &gtk::ApplicationWindow) -> Self {
+        window.add_css_class("ns2pro");
+        let layout = Box::new(Vertical, 0);
+        window.set_child(Some(&layout));
+
         let content = Box::new(Vertical, 16);
-        content.set_margin_top(20);
-        content.set_margin_bottom(20);
+        content.add_css_class("content");
+        content.set_margin_bottom(8);
         content.set_margin_start(24);
         content.set_margin_end(24);
+
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
-            .max_content_height(710)
+            .max_content_height(610)
+            .vexpand(true)
             .child(&content)
             .build();
-        window.set_child(Some(&scroll));
+        layout.append(&scroll);
 
-        let summary = Box::new(Horizontal, 8);
+        // Use the available space above the pinned demo controls, including at large text sizes.
+        let body = content.downgrade();
+        scroll.vadjustment().connect_page_size_notify(move |area| {
+            if let Some(body) = body.upgrade() {
+                if area.page_size() < 560.0 {
+                    body.add_css_class("compact");
+                } else {
+                    body.remove_css_class("compact");
+                }
+            }
+        });
+
+        let summary = Box::new(Horizontal, 12);
         summary.add_css_class("summary");
-        let info = Box::new(Vertical, 7);
+        let info = Box::new(Vertical, 6);
         info.set_valign(Align::Center);
         info.set_hexpand(true);
+
         let source = label("", "source");
+        source.set_halign(Align::Start);
         let status = label("", "status");
-        let battery = label("", "battery");
-        let meter = ProgressBar::new();
-        meter.set_halign(Align::Start);
-        meter.set_width_request(166);
         info.append(&source);
         info.append(&status);
-        info.append(&battery);
-        info.append(&meter);
+        let power = Power::new(&info);
         summary.append(&info);
-        if let Ok(image) = gtk::gdk_pixbuf::Pixbuf::from_read(&include_bytes!("controller.svg")[..])
-        {
-            let scaled = image.scale_simple(244, 153, gtk::gdk_pixbuf::InterpType::Bilinear);
-            let art = gtk::Picture::for_pixbuf(scaled.as_ref().unwrap_or(&image));
-            art.set_size_request(162, 128);
-            art.set_halign(Align::End);
-            art.set_content_fit(gtk::ContentFit::Contain);
+
+        if let Some(art) = controller() {
             summary.append(&art);
         }
         content.append(&summary);
-        let notice = label("", "notice");
 
+        let notice = label("", "notice");
         content.append(&notice);
 
         let pages = gtk::Stack::new();
-        let connections = Box::new(Vertical, 16);
+        pages.set_transition_type(gtk::StackTransitionType::Crossfade);
+        pages.set_transition_duration(140);
+        let connections = Box::new(Vertical, 10);
         let tester = Tester::new();
         pages
             .add_titled(&connections, Some("connections"), "Co_nnections")
@@ -129,83 +140,166 @@ impl View {
         pages
             .add_titled(&tester.panel, Some("tester"), "_Input tester")
             .set_use_underline(true);
-        let switcher = gtk::StackSwitcher::new();
-        switcher.set_stack(Some(&pages));
-        let bar = gtk::HeaderBar::new();
-        bar.set_title_widget(Some(&switcher));
-        window.set_titlebar(Some(&bar));
-        content.append(&pages);
 
-        let header = Box::new(Horizontal, 8);
-        let heading = label("Controllers", "section-title");
-        heading.set_hexpand(true);
-        header.append(&heading);
-        let scan = Button::with_mnemonic("_Scan Bluetooth");
-        header.append(&scan);
-        connections.append(&header);
+        window.set_titlebar(Some(&header(&pages)));
+        content.append(&pages);
 
         let group = Box::new(Vertical, 0);
         group.add_css_class("group");
+        group.set_vexpand(true);
+        let actions = Actions::new(&connections, &group);
+        let guidance = Guidance::new(&group);
+        connections.append(&group);
+        let replay = Replay::new(&layout);
+
+        Self {
+            pages,
+            tester,
+            source,
+            status,
+            power,
+            notice,
+            actions,
+            guidance,
+            replay,
+        }
+    }
+
+    pub fn render_connection(&self, state: &Snapshot, online: bool, controls: &Controls) {
+        let transport = state.active.as_ref().map(|a| transport_name(a.transport));
+        let title = if controls.replaying {
+            format!("SIMULATED  ·  {}", transport.unwrap_or("Replay"))
+        } else if let Some(transport) = transport {
+            format!("Switch 2 Pro Controller  ·  {transport}")
+        } else {
+            "Switch 2 Pro Controller".to_owned()
+        };
+        self.source.set_text(&title);
+
+        if state.source == Source::Replay {
+            self.source.add_css_class("simulated");
+        } else {
+            self.source.remove_css_class("simulated");
+        }
+
+        let connection = model::connection(state);
+        self.status.set_text(if online {
+            connection.status
+        } else {
+            "Service offline"
+        });
+        self.guidance
+            .render(state, online, controls, connection.bluetooth_hint);
+    }
+}
+
+pub struct Power {
+    pub battery: Label,
+    icon: Image,
+    meter: ProgressBar,
+}
+
+impl Power {
+    fn new(info: &Box) -> Self {
+        let battery = label("", "battery");
+        let meter = ProgressBar::new();
+        meter.set_halign(Align::Start);
+        meter.set_width_request(188);
+        meter.update_property(&[gtk::accessible::Property::Label("Battery level")]);
+
+        let line = Box::new(Horizontal, 7);
+        let icon = Image::new();
+        line.append(&icon);
+        line.append(&battery);
+        info.append(&line);
+        info.append(&meter);
+        Self {
+            battery,
+            icon,
+            meter,
+        }
+    }
+
+    pub fn render(&self, state: &Snapshot) {
+        let (battery, fraction) = model::battery(state);
+        self.battery.set_text(&battery);
+        self.meter.set_visible(fraction.is_some());
+        if let Some(fraction) = fraction {
+            self.meter.set_fraction(fraction);
+            // Adwaita ships icons in ten-percent steps. Keep the exact units in the label.
+            let level = (fraction * 10.0).round() as u8 * 10;
+            self.icon
+                .set_icon_name(Some(&format!("battery-level-{level}-symbolic")));
+        } else {
+            self.icon.set_icon_name(Some("battery-missing-symbolic"));
+        }
+    }
+}
+
+pub struct Actions {
+    pub empty: Label,
+    scanning: gtk::Spinner,
+    selection: Box,
+    pub devices: DropDown,
+    pub scan: Button,
+    pub connection: Button,
+    pub forget: Button,
+    pub cancel: Button,
+}
+
+impl Actions {
+    fn new(connections: &Box, group: &Box) -> Self {
+        let header = Box::new(Horizontal, 8);
+        let heading = label("Connection options", "section-title");
+        heading.set_hexpand(true);
+        header.append(&heading);
+        let scan = Button::with_mnemonic("_Scan Bluetooth");
+        scan.add_css_class("suggested-action");
+        let scanning = gtk::Spinner::new();
+        header.append(&scanning);
+        header.append(&scan);
+        connections.append(&header);
+
         let empty = label("", "row");
+        empty.add_css_class("empty");
+        empty.set_vexpand(true);
         group.append(&empty);
+
         let selection = Box::new(Vertical, 10);
         selection.add_css_class("row");
         let actions = Box::new(Horizontal, 8);
         actions.set_halign(Align::End);
+
         let devices = DropDown::from_strings(&[]);
         devices.set_hexpand(true);
         devices.update_property(&[gtk::accessible::Property::Label("Controller")]);
+
         let connection = Button::with_mnemonic("_Connect");
         connection.add_css_class("suggested-action");
         let forget = Button::with_mnemonic("_Forget…");
         let cancel = Button::with_mnemonic("C_ancel");
+
         selection.append(&devices);
         actions.append(&cancel);
         actions.append(&forget);
         actions.append(&connection);
         selection.append(&actions);
         group.append(&selection);
-        group.append(&gtk::Separator::new(Horizontal));
-        let usb = Guide::new(&group, "drive-harddisk-usb-symbolic");
-        group.append(&gtk::Separator::new(Horizontal));
-        let bluetooth = Guide::new(&group, "bluetooth-symbolic");
-        connections.append(&group);
-
-        let replay = row();
-        replay.add_css_class("group");
-        let title = label("Demo", "heading");
-        title.set_hexpand(true);
-        replay.append(&title);
-        let play_usb = Button::with_mnemonic("_USB replay");
-        let play_ble = Button::with_mnemonic("_Bluetooth replay");
-        let stop = Button::with_mnemonic("S_top replay");
-        replay.append(&play_usb);
-        replay.append(&play_ble);
-        replay.append(&stop);
-        content.append(&replay);
 
         Self {
-            tester,
-            source,
-            status,
-            battery,
-            meter,
-            notice,
-            usb,
-            bluetooth,
-            usb_issue: Default::default(),
-            bluetooth_issue: Default::default(),
             empty,
+            scanning,
             selection,
             devices,
             scan,
             connection,
             forget,
             cancel,
-            play_usb,
-            play_ble,
-            stop,
         }
+    }
+
+    pub fn selected<'a>(&self, devices: &'a [Device]) -> Option<&'a Device> {
+        devices.get(self.devices.selected() as usize)
     }
 
     pub fn set_devices(&self, devices: &[Device], selected: Option<u64>) {
@@ -218,6 +312,7 @@ impl View {
                 transport_name(device.transport)
             ));
         }
+
         self.devices.set_model(Some(&names));
         if let Some(index) = devices.iter().position(|d| Some(d.id) == selected) {
             self.devices.set_selected(index as u32);
@@ -232,91 +327,6 @@ impl View {
         pending: bool,
         confirming: bool,
     ) {
-        let transport = state.active.as_ref().map(|a| transport_name(a.transport));
-        let title = if controls.replaying {
-            format!("SIMULATED  ·  {}", transport.unwrap_or("Replay"))
-        } else {
-            transport.unwrap_or("Switch 2 Pro Controller").to_owned()
-        };
-        self.source.set_text(&title);
-        if state.source == Source::Replay {
-            self.source.add_css_class("simulated");
-        } else {
-            self.source.remove_css_class("simulated");
-        }
-        self.status.set_text(if online {
-            model::status(state)
-        } else {
-            "Service offline"
-        });
-        let (battery, fraction) = model::battery(state);
-        self.battery.set_text(&battery);
-        self.meter.set_fraction(fraction);
-
-        self.usb.show(Transport::Usb, state.usb);
-        if state.usb == Availability::Unavailable
-            && state.devices.iter().any(|d| d.transport == Transport::Usb)
-        {
-            self.usb.title.set_text("USB  ·  Detected");
-            self.usb
-                .detail
-                .set_text(match state.active.as_ref().map(|a| a.transport) {
-                    Some(Transport::Usb) => "Waiting for controller input…",
-                    Some(Transport::Bluetooth) => {
-                        "Bluetooth stays active until USB supplies valid input."
-                    }
-                    None => {
-                        "Choose Connect to retry. Check the daemon log if input stays unavailable."
-                    }
-                });
-        }
-        if let Some(issue) = self.usb_issue.get().filter(|_| online) {
-            self.usb.detail.set_text(model::usb_recovery(issue));
-        }
-        self.bluetooth.show(Transport::Bluetooth, state.bluetooth);
-        let has_result = state
-            .devices
-            .iter()
-            .any(|d| d.transport == Transport::Bluetooth);
-        if state.discovering {
-            self.bluetooth.detail.set_text(if has_result {
-                "Choose a controller and press Select to stop scanning."
-            } else {
-                "Scanning for 30 seconds. Hold the sync button until the lights flash."
-            });
-        } else if let Some(active) = state
-            .active
-            .as_ref()
-            .filter(|a| a.transport == Transport::Bluetooth && state.source == Source::Live)
-        {
-            self.bluetooth.detail.set_text(if active.connected {
-                "Receiving controller input over Bluetooth."
-            } else if state
-                .devices
-                .iter()
-                .any(|d| d.saved && Some(d.id) == active.device_id)
-            {
-                "Wake the controller and check Bluetooth. Choose Disconnect to cancel."
-            } else {
-                "Connecting and waiting for controller input…"
-            });
-        } else if online {
-            if let Some(issue) = self.bluetooth_issue.get() {
-                self.bluetooth
-                    .detail
-                    .set_text(model::bluetooth_recovery(issue));
-            } else if matches!(controls.connection, Some(Action::Reconnect(_))) {
-                self.bluetooth.detail.set_text(
-                    "Wake the controller and choose Reconnect, or hold sync and scan again.",
-                );
-            } else if has_result
-                && matches!(controls.connection, Some(Action::Connect(id)) if state.devices.iter().any(|d| d.id == id && d.transport == Transport::Bluetooth))
-            {
-                self.bluetooth
-                    .detail
-                    .set_text("Controller selected. Choose Connect to start input.");
-            }
-        }
         self.scan.set_label(if state.discovering {
             "_Stop scan"
         } else {
@@ -324,25 +334,30 @@ impl View {
         });
         self.scan
             .set_sensitive(!pending && !confirming && controls.discovery.is_some());
+        self.scan
+            .set_visible(online && !controls.replaying && state.active.is_none());
+        self.scanning.set_visible(state.discovering);
+        self.scanning.set_spinning(state.discovering);
+
         let live = !controls.replaying && (state.active.is_some() || !state.devices.is_empty());
         self.selection.set_visible(live);
         self.empty.set_visible(!live);
         self.empty.set_text(if controls.replaying {
-            "Simulation running. Live controls are paused."
+            "Stop replay to connect a controller."
         } else if !online {
             "Start ns2pro-daemon in your desktop session. This window will reconnect automatically."
         } else if state.discovering {
-            "Scanning… No controllers found yet."
-        } else if state.usb == Availability::Unavailable
-            && state.bluetooth == Availability::Unavailable
-        {
-            "Live input is unavailable. Try the demo below."
+            "No controllers found yet. Keep your controller nearby."
+        } else if controls.discovery == Some(Action::Discover) {
+            "Connect with a USB cable or scan for a nearby controller."
         } else {
-            "No controllers found. Connect by USB, scan for Bluetooth or try the demo."
+            "Connect one controller at a time. USB takes over when input starts."
         });
+
         self.devices.set_visible(!state.devices.is_empty());
         self.devices
             .set_sensitive(!pending && !confirming && state.active.is_none());
+
         self.connection.set_label(match controls.connection {
             Some(Action::Select(_)) => "_Select",
             Some(Action::Disconnect) => "_Disconnect",
@@ -352,6 +367,7 @@ impl View {
         self.connection
             .set_sensitive(!pending && controls.connection.is_some());
         self.connection.set_visible(!confirming);
+
         self.forget.set_visible(controls.forget.is_some());
         self.forget.set_sensitive(!pending);
         if confirming {
@@ -365,10 +381,82 @@ impl View {
             "_Forget…"
         });
         self.cancel.set_visible(confirming);
+    }
+}
+
+pub struct Replay {
+    detail: Label,
+    icon: Image,
+    pub play_usb: Button,
+    pub play_ble: Button,
+    pub stop: Button,
+}
+
+impl Replay {
+    fn new(layout: &Box) -> Self {
+        let replay = row();
+        replay.set_margin_top(8);
+        replay.set_margin_start(24);
+        replay.set_margin_end(24);
+        replay.set_margin_bottom(20);
+        replay.add_css_class("group");
+        let icon = symbol("media-playback-start-symbolic");
+        icon.add_css_class("demo");
+        replay.append(&icon);
+
+        let words = Box::new(Vertical, 3);
+        words.set_hexpand(true);
+        words.set_valign(Align::Center);
+        let detail = label("", "subtle");
+        words.append(&label("Demo", "heading"));
+        words.append(&detail);
+        replay.append(&words);
+
+        let play_usb = Button::with_mnemonic("_USB replay");
+        let play_ble = Button::with_mnemonic("_Bluetooth replay");
+        let stop = Button::with_mnemonic("S_top replay");
+        stop.set_valign(Align::Center);
+        play_usb.set_valign(Align::Center);
+        play_ble.set_valign(Align::Center);
+        replay.append(&play_usb);
+        replay.append(&play_ble);
+        replay.append(&stop);
+        layout.append(&replay);
+
+        Self {
+            detail,
+            icon,
+            play_usb,
+            play_ble,
+            stop,
+        }
+    }
+
+    pub fn render(&self, controls: &Controls, online: bool, pending: bool, confirming: bool) {
+        self.detail.set_text(if controls.replaying {
+            "Playing simulated input."
+        } else if !online {
+            "Waiting for the background service."
+        } else if confirming {
+            "Finish or cancel your change first."
+        } else if controls.discovery == Some(Action::StopDiscovery) {
+            "Stop scanning to try a demo."
+        } else if !controls.can_replay {
+            "Disconnect the controller to try a demo."
+        } else {
+            "Test inputs without a controller."
+        });
+        self.icon.set_icon_name(Some(if controls.replaying {
+            "media-playlist-repeat-symbolic"
+        } else {
+            "media-playback-start-symbolic"
+        }));
+
         for button in [&self.play_usb, &self.play_ble] {
             button.set_visible(!controls.replaying);
             button.set_sensitive(!pending && !confirming && controls.can_replay);
         }
+
         self.stop.set_visible(controls.replaying);
         self.stop.set_sensitive(!pending);
     }

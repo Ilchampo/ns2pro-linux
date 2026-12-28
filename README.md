@@ -1,55 +1,165 @@
-# NS2Pro Linux
+<h1 align="center">
+  <img src="docs/images/ns2pro-linux.webp" alt="NS2Pro Linux" width="100%">
+</h1>
 
-NS2Pro Linux is a Rust project for the Nintendo Switch 2 Pro Controller on
-**Debian 13 (trixie) amd64**. The goal is a background service and desktop app
-for USB and Bluetooth gameplay, connection management, battery status and live
-input testing.
+<p align="center">
+  <strong>Bring your Nintendo Switch 2 Pro Controller to Debian.</strong><br>
+  Switch between USB-C and Bluetooth, check your battery and test every button.
+</p>
 
-## Debian 13 amd64 preview
+<p align="center">
+  <a href="packaging/README.md#install-and-try-the-demo"><img src="docs/images/install.svg" alt="Install on Debian" width="148"></a>&nbsp;
+  <a href="#try-the-demo"><img src="docs/images/demo.svg" alt="Try the demo" width="128"></a>
+</p>
 
-[Download, verify and install the preview](packaging/README.md) or build a
-versioned `.deb` with `./packaging/build-deb` from a clean checkout.
-Open **NS2Pro Linux** from the desktop and choose a replay under **Demo**.
-No controller or build tools are required to run the packaged demo.
-Physical controller validation is pending.
+<p align="center">
+  Debian 13 amd64 · <a href="#connect-a-controller">Setup</a> ·
+  <a href="#troubleshooting">Help</a> · <a href="#build-and-test-on-debian-13">Build</a>
+</p>
 
-## What works today
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/input-tester-dark.png">
+    <img src="docs/images/input-tester.png" width="610" alt="Input tester during a simulated Bluetooth session. A is held, the left stick points right and the battery reads 5/9.">
+  </picture>
+</p>
 
-- [`ns2pro-ui`](crates/ns2pro-ui) is a GTK 4 connection manager and input
-  tester. It shows connection and power readings, physical buttons, D-pad
-  directions and both sticks. You can run either simulation from either tab.
-- [`ns2pro-daemon`](crates/ns2pro-daemon) detects the official Switch 2 Pro
-  over [USB](crates/ns2pro-daemon#live-usb-preview) and supports
-  [live Bluetooth LE input](crates/ns2pro-daemon#live-bluetooth-le-preview).
-  It runs USB and Bluetooth simulations on the session bus. Replay sends no game input
-  by default. Developers can [test a virtual gamepad in a VM](crates/ns2pro-daemon#virtual-gamepad-test-in-an-isolated-vm).
-  A [systemd user unit](systemd/ns2pro-daemon.service) is available.
-- [`ns2pro-dbus`](crates/ns2pro-dbus) defines the session D-Bus API and
-  async Rust client. Its tests run a temporary service on a private bus.
-- [`ns2pro-replay`](crates/ns2pro-replay) runs a complete simulated controller
-  session over both USB and Bluetooth LE from the command line.
-- [`ns2pro-protocol`](crates/ns2pro-protocol) decodes USB reports and Bluetooth
-  LE notifications into button, D-pad, stick and battery readings. Its tests
-  use synthetic inputs for both the common and Pro Controller layouts.
-- [`ns2pro-core`](crates/ns2pro-core) tracks one USB or Bluetooth session
-  from decoded input. It models buttons, the D-pad, sticks and battery state.
-  Losing a connection releases held controls, clears power readings and
-  prevents delayed events from changing a new session.
-- [`ns2pro-fixtures`](crates/ns2pro-fixtures) provides synthetic USB reports
-  and Bluetooth notifications paired with expected controller states or
-  errors for hardware-free testing.
-- [`hid-descriptor`](crates/hid-descriptor) parses short and long HID report
-  descriptor items, interprets global and local state, and reports malformed input.
+## Try the demo
 
-Live USB and Bluetooth input are previews tested with scripted I/O.
-Physical controller validation is pending. The daemon remembers successful
-Bluetooth connections and [retries after interruptions](crates/ns2pro-daemon#reconnecting-and-forgetting).
-Run `cargo test -p ns2pro-protocol --locked` to check the decoder against
-the fixtures without hardware.
+**No controller handy?** Replay a short session over simulated USB or Bluetooth.
+You don’t need a Bluetooth adapter, and the demo sends no input to games.
+
+1. [Install the Debian package](packaging/README.md#install-and-try-the-demo).
+   Look for **debian-13-amd64-preview** in a successful [build on main](https://github.com/Ilchampo/ns2pro-linux/actions/workflows/ci.yml?query=branch%3Amain).
+2. Open **NS2Pro Linux** and choose **USB replay** or **Bluetooth replay** under **Demo**.
+3. Look for **SIMULATED** when the [input tester](#test-your-controls) opens.
+   Watch **A** light up, the left stick move right to **X 1024** and the
+   battery drop from **6/9** to **5/9**.
+
+When the controller disconnects mid-press, the stick centers, A releases and
+the battery reading clears. Choose **Stop replay** on either tab to return
+to live input. If a demo is unavailable, check the hint beside **Demo**.
+
+## Connect a controller
+
+![A braided USB-C data cable and the Bluetooth symbol](docs/images/usb-bluetooth.webp)
+
+Open **Connections** as your regular desktop user and stop any replay.
+NS2Pro manages **one controller at a time**. Once connected, you can close
+the window and let the background service keep your session running.
+
+### USB
+
+Plug in a **USB-C data cable**. The service looks for your controller at
+startup and when you plug it in. **Detected** means it found the controller.
+**Ready** means it received valid input and found a gamepad output.
+To retry without unplugging, choose **Disconnect**, then **Connect**.
+
+### Bluetooth LE
+
+1. Disconnect USB and turn on your Bluetooth LE adapter. Debian’s `bluez`
+   service must be running.
+2. Hold the sync button until the controller lights flash. Choose **Scan Bluetooth**,
+   pick your controller and press **Select** within 30 seconds.
+3. Choose **Connect**. Once you see **Connected**, the app remembers the
+   controller and marks it **Saved**.
+
+### Switch between Bluetooth and USB
+
+**Want to charge and stay wireless?** Use a charge-only cable. With a data
+cable, NS2Pro [switches to USB](crates/ns2pro-daemon/README.md#switching-between-bluetooth-and-usb)
+after the first valid input report. Unplug it and the service tries to
+restore the previous Bluetooth connection.
+
+<details>
+<summary><strong>Reconnect or forget a saved controller</strong></summary>
+
+Wake your controller if the app shows **Reconnecting**. **Disconnect** cancels
+automatic retries, including the return to Bluetooth after unplugging USB.
+That choice survives a service restart. Choose **Reconnect** to resume.
+
+If the controller’s address changes, hold sync and scan again. **Stop scan**
+clears the results. **Forget…** asks for confirmation and removes the saved
+preference from NS2Pro. BlueZ keeps its pairings.
+
+</details>
+
+<details>
+<summary><strong>Find your connection options</strong></summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/connections-dark.png">
+    <img src="docs/images/connections.png" width="610" alt="Connections with USB and Bluetooth unavailable. Each row suggests a next step. Both demos are available.">
+  </picture>
+</p>
+
+**Scan Bluetooth** becomes available when the service can use a Bluetooth
+adapter. Both replay buttons work even when USB and Bluetooth are unavailable.
+
+</details>
+
+## Test your controls
+
+![Switch 2 Pro Controller with C at the bottom center of the front panel. In the rear view, GR is on the left and GL is on the right.](docs/images/controls.webp)
+
+**Did that tap register?** Open **Input tester** and press a button.
+**Last press** keeps the button name visible after you let go.
+
+- **Move either stick.** The center is **X 0, Y 0**. Moving right increases X
+  and moving up increases Y. Press the sticks to light up **L click** or **R click**.
+- **Hold a diagonal.** Two D-pad arrows light up together.
+- **Tap a button.** Its label lights up when the controller reports the press.
+  Try **C** at the bottom center of the front panel. On the back, press **GL**
+  with your left hand and **GR** with your right.
+  [Nintendo’s diagram](https://en-americas-support.nintendo.com/app/answers/detail/a_id/68527) shows the full layout.
+
+### Check the battery
+
+The meter shows the controller’s own scale when it reports a valid level.
+Power and charging are separate, so a full controller can show **External power**
+and **Not charging** together. You can also [follow the battery in a terminal](crates/ns2pro-dbus/README.md#power-monitor).
+
+<details>
+<summary>Keyboard shortcuts</summary>
+
+| Shortcut | Action |
+| --- | --- |
+| <kbd>Alt</kbd> + <kbd>I</kbd> / <kbd>Alt</kbd> + <kbd>N</kbd> | Open Input tester / Connections |
+| <kbd>Alt</kbd> + <kbd>U</kbd> / <kbd>Alt</kbd> + <kbd>B</kbd> | Start USB replay / Bluetooth replay |
+| <kbd>Alt</kbd> + <kbd>T</kbd> | Stop the replay |
+| <kbd>Alt</kbd> + <kbd>S</kbd> | Start or stop a Bluetooth scan |
+| <kbd>Tab</kbd> / <kbd>Shift</kbd> + <kbd>Tab</kbd> | Move forward / backward between controls |
+| Arrow keys, then <kbd>Space</kbd> or <kbd>Enter</kbd> | Select a controller and activate a control |
+| <kbd>Ctrl</kbd> + <kbd>Q</kbd> | Close the window and leave the service running |
+
+Hold <kbd>Alt</kbd> to reveal shortcuts in the window.
+
+</details>
+
+## Troubleshooting
+
+- **USB stays on Detected.** Try another data cable, close competing controller
+  apps and [check device access](udev/README.md#access-by-operation).
+- **Bluetooth is unavailable.** Check that the adapter is on and run
+  `systemctl status bluetooth.service`. See the [Bluetooth guide](crates/ns2pro-daemon/README.md#live-bluetooth-le-preview).
+- **The service is offline.** The window clears its readings and retries.
+  Run `ns2pro-daemon --diagnostics` in the same desktop session and follow
+  the [diagnostic guide](udev/README.md#collect-a-diagnostic-report). Review
+  the report before sharing it. Keep raw logs and device addresses private.
+
+[Upgrade or uninstall](packaging/README.md#upgrade-or-uninstall) ·
+[USB setup](crates/ns2pro-daemon/README.md#live-usb-preview) ·
+[Saved controllers](crates/ns2pro-daemon/README.md#reconnecting-and-forgetting) ·
+[Optional virtual gamepad access](udev/README.md#optional-virtual-output)
 
 ## Build and test on Debian 13
 
-### Install development tools
+To build a versioned `.deb`, follow the [package build instructions](packaging/README.md#build-from-a-clean-checkout).
+To work on the Rust code, start with the development tools below.
+
+<details>
+<summary><strong>Install development tools, build and replay a session</strong></summary>
 
 Run these commands as root on a clean Debian system, or prefix each with
 `sudo` if your account has access.
@@ -61,15 +171,9 @@ apt-get install -y --no-install-recommends \
   pkg-config libdbus-1-dev libusb-1.0-0-dev libgtk-4-dev librsvg2-common adwaita-icon-theme fonts-cantarell xvfb xauth
 ```
 
-`dbus-daemon` supplies private buses for the client and daemon tests.
-The tests start and stop their own buses without using the desktop session.
-`build-essential` provides the C toolchain Rust uses to link the test binaries.
-If Cargo cannot find the linker, check that `cc --version` works.
-
-These are development dependencies. The [preview package](packaging/README.md)
-declares its own runtime dependencies.
-The tests run without a controller, Bluetooth service or access to input devices.
-`xvfb` and `xauth` provide the isolated display for the GTK test.
+The tests use private D-Bus sessions and a virtual display. They need no
+controller, Bluetooth service or access to input devices. If Cargo cannot
+find the linker, check that `build-essential` is installed and `cc --version` works.
 
 ### Check a fresh checkout
 
@@ -90,89 +194,34 @@ From the repository root, run this as your regular user.
 cargo run --locked -p ns2pro-replay
 ```
 
-For each transport, the replay feeds synthetic packets through the decoder
-and controller model. Watch A stay down as the left stick moves right and the
-battery drops from 6/9 to 5/9. A malformed packet is rejected. Disconnecting
-then releases A, centers the stick and clears the battery reading. The replay
-reconnects, simulates a timeout during another press, and reconnects once more
-before the final disconnect.
+The terminal replay checks both transports step by step, including a malformed
+packet, a disconnect during a press, a timeout and reconnection. It prints a
+trace and exits with a nonzero status on any mismatch. It sends no input to games.
 
-The command checks the full controller state after every step and exits with
-a nonzero status on a mismatch. It prints a trace to the terminal, needs no
-USB device, Bluetooth service or `/dev/uinput`, and sends no input to games.
+### Run the desktop app from source
 
-### Device access and diagnostics
+If the packaged daemon is already running, use it or stop it before starting
+another instance. Run the following commands in separate terminals in the
+same desktop session, starting with the [daemon](crates/ns2pro-daemon/README.md).
 
-Use the [Debian 13 access guide](udev) for the controller rule, optional
-virtual gamepad access and recovery steps. Keep the daemon and UI unprivileged.
-Run `ns2pro-daemon --diagnostics` in the affected desktop session for a
-redacted report. From a checkout use
-`cargo run --quiet --locked -p ns2pro-daemon -- --diagnostics`.
-
-### Run the per-user daemon
-
-Run `cargo run --locked -p ns2pro-daemon` in a desktop terminal to watch for
-USB controllers and check Bluetooth availability. Add `-- --replay-only` for simulation without hardware access.
-In a second terminal, use the [daemon instructions](crates/ns2pro-daemon)
-to start replay, inspect snapshots or install the optional user unit.
-
-To test the full lifecycle without installing a service or using your
-desktop bus, run `cargo test --locked -p ns2pro-daemon`.
-
-### Open the GTK connection manager
-
-With the daemon running, open another terminal in the same desktop session.
+```sh
+cargo run --locked -p ns2pro-daemon -- --replay-only
+```
 
 ```sh
 cargo run --locked -p ns2pro-ui
 ```
 
-Choose **USB replay** or **Bluetooth replay** to watch the simulated connection,
-battery change, disconnect and reconnect. Closing the window leaves the daemon
-running. If the service stops, the window clears its readings and retries
-automatically.
+Omit `-- --replay-only` to enable live device access. See the optional
+[systemd user unit](systemd/ns2pro-daemon.service) and the
+[isolated VM gamepad test](crates/ns2pro-daemon/README.md#virtual-gamepad-test-in-an-isolated-vm).
+For a diagnostic report from source, run
+`cargo run --quiet --locked -p ns2pro-daemon -- --diagnostics`.
 
-For live USB, use a USB-C data cable. The daemon tries to connect on
-startup or attachment. **Detected** means it found the controller.
-**Ready** requires valid input and a working output path. Use **Disconnect**
-to end the daemon session and **Connect** to retry with the cable attached.
-Disconnect before starting a simulation.
+</details>
 
-For live Bluetooth, use Debian’s `bluez` service and a powered Bluetooth
-LE adapter. Hold the controller’s sync button until its lights flash, choose
-**Scan Bluetooth**, pick a result and press **Select** within 30 seconds.
-**Stop scan** cancels and clears results. **Select** ends the scan and keeps
-the choice in memory. Press **Connect** to start input. **Connected** means
-the daemon received a stream of valid reports and selected a gamepad output.
-After the first successful connection, the controller appears as **Saved**.
-Wake it if the status shows **Reconnecting**. **Disconnect** cancels pending
-attempts and prevents automatic reconnects across daemon restarts.
-Choose **Reconnect** to resume or hold sync and scan again if the address
-changed. **Forget** removes only this app’s preference for the selected controller.
-
-If you plug in a data cable while playing wirelessly, the daemon
-[switches to USB](crates/ns2pro-daemon#switching-between-bluetooth-and-usb)
-when it receives valid input. Charging alone leaves Bluetooth active.
-Unplug the data cable to resume the previous Bluetooth session.
-
-Use Tab and Shift+Tab to move between controls, arrows to select a controller,
-and Space or Enter to activate a button. Hold Alt to show keyboard shortcuts.
-
-### Test controller input
-
-Open **Input tester** with Alt+I and start **USB replay** (Alt+U) or
-**Bluetooth replay** (Alt+B). Watch A light up and the left stick move
-right to X 1024. Disconnect returns the indicators to neutral. Try closing
-and reopening the app during replay to see the current session again.
-Alt+N returns to **Connections**.
-
-The tester follows Nintendo's physical button layout. **L click** and
-**R click** indicate stick presses. A diagonal lights two D-pad arrows.
-Raw stick coordinates are centered at zero, with positive X to the right and
-positive Y up. Highlights clear on release. **Last press** records even a
-tap shorter than a screen refresh and clears on disconnect or service loss.
-
-### Run the CI checks
+<details>
+<summary><strong>Run the CI checks</strong></summary>
 
 [Rust CI](.github/workflows/ci.yml) runs these checks in a Debian 13 amd64
 container on pull requests and pushes to `main`. Documentation tests run
@@ -181,21 +230,53 @@ CI also runs the replay above as the unprivileged `nobody` user.
 A separate job builds the preview, checks the checksum and source revision,
 installs it in a fresh Debian container and drives both demos through the
 desktop launcher. It checks removal, reinstalls and repeats both demos,
-then checks purge before uploading the package and checksum. The
+then checks purge. The artifact includes the package and a separate
+`watch-power` monitor built from the same revision, with a checksum for each.
+CI checks the monitor against the installed daemon after both demos. The
 [desktop VM checks](packaging/TESTING.md) also cover a real user session,
 service recovery, upgrades and saved preferences.
 
 ```sh
 cargo fmt --all -- --check
 cargo test --workspace --all-targets --all-features --locked
+cargo build --locked -p ns2pro-dbus --example watch-power
+WATCH_POWER="$PWD/target/debug/examples/watch-power" \
+  cargo test --locked -p ns2pro-dbus --test session -- --ignored
+dbus-run-session -- sh -ec '
+  export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+  cargo test --locked -p ns2pro-daemon --bin ns2pro-daemon -- --ignored
+'
 dbus-run-session -- xvfb-run -a env GTK_A11Y=none GSK_RENDERER=cairo G_DEBUG=fatal-warnings \
   cargo test --locked -p ns2pro-ui -- --ignored
+cargo run --locked -p ns2pro-replay
 cargo test --workspace --doc --all-features --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 ```
 
 The tested Debian 13 amd64 packages provided Rust 1.85.1,
 Cargo 1.85.1, rustfmt 1.8.0, Clippy 0.1.85 and GCC 14.2.0.
+
+</details>
+
+<details>
+<summary><strong>Explore the Rust workspace</strong></summary>
+
+| Crate | Responsibility |
+| --- | --- |
+| [`ns2pro-ui`](crates/ns2pro-ui) | GTK 4 connection manager and input tester |
+| [`ns2pro-daemon`](crates/ns2pro-daemon) | USB and Bluetooth sessions, gamepad output and demo playback |
+| [`ns2pro-dbus`](crates/ns2pro-dbus) | Session D-Bus API and asynchronous Rust client |
+| [`ns2pro-replay`](crates/ns2pro-replay) | Scripted controller sessions for both transports |
+| [`ns2pro-core`](crates/ns2pro-core) | Controller state and input reset on disconnect |
+| [`ns2pro-protocol`](crates/ns2pro-protocol) | USB report and Bluetooth notification decoding |
+| [`ns2pro-fixtures`](crates/ns2pro-fixtures) | Synthetic reports with independent expected values and errors |
+| [`hid-descriptor`](crates/hid-descriptor) | HID descriptor parsing and validation |
+
+Run `cargo test -p ns2pro-protocol --locked` to check the decoder against the
+fixtures or `cargo test --locked -p ns2pro-daemon` to exercise the service
+on a private bus.
+
+</details>
 
 ## License
 

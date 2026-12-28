@@ -38,6 +38,7 @@ pub fn error_message(action: Action, error: ServiceError) -> &'static str {
         ServiceError::Unavailable(_) if matches!(action, Action::Replay(_)) => {
             "Check that uinput is available in the test VM or restart the daemon without --replay-uinput."
         }
+
         ServiceError::PermissionDenied(_) => {
             "Permission denied. Check your account’s device permissions."
         }
@@ -73,18 +74,44 @@ pub struct Controls {
     pub replaying: bool,
 }
 
-pub fn input_only(previous: &Snapshot, next: &Snapshot) -> bool {
-    previous.input != next.input
-        && previous.source == next.source
-        && previous.active == next.active
-        && previous.usb == next.usb
-        && previous.bluetooth == next.bluetooth
-        && previous.devices == next.devices
-        && previous.discovering == next.discovering
+#[derive(Debug, PartialEq, Eq)]
+pub struct InputChanges {
+    pub tester: bool,
+    pub power: bool,
+}
+
+/// Only reports within the same device state can keep pending diagnostics.
+/// A revision alone can signal a failed background probe.
+pub fn input_changes(previous: &Snapshot, next: &Snapshot) -> Option<InputChanges> {
+    if previous.source != next.source
+        || previous.active != next.active
+        || previous.usb != next.usb
+        || previous.bluetooth != next.bluetooth
+        || previous.devices != next.devices
+        || previous.discovering != next.discovering
+    {
+        return None;
+    }
+
+    let old = &previous.input;
+    let new = &next.input;
+
+    let tester = old.pressed != new.pressed
+        || old.dpad != new.dpad
+        || old.left != new.left
+        || old.right != new.right;
+
+    let power = old.level != new.level
+        || old.voltage_mv != new.voltage_mv
+        || old.external_power != new.external_power
+        || old.charging != new.charging;
+
+    (tester || power).then_some(InputChanges { tester, power })
 }
 
 pub fn controls(state: &Snapshot, selected: Option<&Device>) -> Controls {
     let mut controls = Controls::default();
+
     if state.source == Source::Replay {
         controls.replaying = true;
     } else if state.active.is_some() {
@@ -99,6 +126,7 @@ pub fn controls(state: &Snapshot, selected: Option<&Device>) -> Controls {
         if state.bluetooth == Availability::Ready {
             controls.discovery = Some(Action::Discover);
         }
+
         if let Some(device) = selected {
             match device.transport {
                 // A present USB controller can be retried before its first good report.
@@ -118,43 +146,79 @@ pub fn controls(state: &Snapshot, selected: Option<&Device>) -> Controls {
             }
         }
     }
+
     controls
 }
 
-pub fn status(state: &Snapshot) -> &'static str {
-    match &state.active {
-        None => "Disconnected",
-        Some(active) if active.connected => "Connected",
-        Some(active)
-            if state
-                .devices
-                .iter()
-                .any(|d| Some(d.id) == active.device_id && d.saved) =>
-        {
-            "Reconnecting…"
-        }
-        Some(_) => "Connecting…",
+pub struct Connection {
+    pub status: &'static str,
+    pub bluetooth_hint: Option<&'static str>,
+}
+
+pub fn connection(state: &Snapshot) -> Connection {
+    let Some(active) = &state.active else {
+        return Connection {
+            status: "Disconnected",
+            bluetooth_hint: None,
+        };
+    };
+
+    let (status, hint) = if active.connected {
+        ("Connected", "Receiving controller input over Bluetooth.")
+    } else if state
+        .devices
+        .iter()
+        .any(|d| Some(d.id) == active.device_id && d.saved)
+    {
+        (
+            "Reconnecting…",
+            "Wake the controller and check Bluetooth. Choose Disconnect to cancel.",
+        )
+    } else {
+        (
+            "Connecting…",
+            "Connecting and waiting for controller input…",
+        )
+    };
+
+    Connection {
+        status,
+        bluetooth_hint: (active.transport == Transport::Bluetooth && state.source == Source::Live)
+            .then_some(hint),
     }
 }
 
-pub fn battery(state: &Snapshot) -> (String, f64) {
+pub fn battery(state: &Snapshot) -> (String, Option<f64>) {
     if !state.active.as_ref().is_some_and(|a| a.connected) {
-        return ("Battery unavailable".into(), 0.0);
+        return ("Battery unavailable".into(), None);
     }
+
     let input = &state.input;
+    let power = match input.external_power {
+        Some(true) => "External power",
+        Some(false) => "On battery",
+        None => "Power source unknown",
+    };
+
     let charging = match input.charging {
         Some(true) => "Charging",
         Some(false) => "Not charging",
         None => "Charging unknown",
     };
-    let (level, fraction) = match input.level {
-        Some((remaining, total)) if total > 0 && remaining <= total => (
-            format!("{remaining}/{total}"),
-            f64::from(remaining) / f64::from(total),
+
+    let (level, fraction) = match input.battery_level() {
+        Ok(Some(level)) => (
+            level.to_string(),
+            Some(f64::from(level.remaining()) / f64::from(level.capacity())),
         ),
-        _ => ("unknown".into(), 0.0),
+        Ok(None) => ("unknown".into(), None),
+        Err(_) => ("invalid".into(), None),
     };
-    (format!("Battery {level}  ·  {charging}"), fraction)
+
+    (
+        format!("Battery {level}  ·  {power}  ·  {charging}"),
+        fraction,
+    )
 }
 
 pub fn guidance(transport: Transport, availability: Availability) -> &'static str {
@@ -166,6 +230,7 @@ pub fn guidance(transport: Transport, availability: Availability) -> &'static st
         (Transport::Usb, Availability::Unavailable) => {
             "Use a USB-C data cable. A charge-only cable won’t work."
         }
+
         (Transport::Bluetooth, Availability::Ready) => {
             "Hold the sync button until the lights flash, then scan."
         }
@@ -188,6 +253,7 @@ const OUTPUT_FAILED: &str =
 
 pub fn usb_recovery(issue: ns2pro_dbus::UsbIssue) -> &'static str {
     use ns2pro_dbus::UsbIssue::*;
+
     match issue {
         HidrawDenied => {
             "Cannot read USB hidraw reports. Check the NS2Pro udev rule and reconnect the data cable."
@@ -196,9 +262,11 @@ pub fn usb_recovery(issue: ns2pro_dbus::UsbIssue) -> &'static str {
         ConfigurationDenied => {
             "USB configuration denied. Check the NS2Pro udev rule for the USB device and replug the controller."
         }
+
         OutputDenied => OUTPUT_DENIED,
         OutputMissing => OUTPUT_MISSING,
         Output => OUTPUT_FAILED,
+
         Busy => "USB configuration is busy. Close other controller software and retry.",
         Missing => {
             "USB configuration interface missing. Check the controller and data cable, then reconnect."
@@ -211,15 +279,15 @@ pub fn usb_recovery(issue: ns2pro_dbus::UsbIssue) -> &'static str {
 
 pub fn bluetooth_recovery(issue: ns2pro_dbus::BluetoothIssue) -> &'static str {
     use ns2pro_dbus::BluetoothIssue::*;
+
     match issue {
         Missing => "Connect a Bluetooth LE adapter and wait for it to appear.",
         Disabled => "Turn on Bluetooth in your desktop settings, then scan again.",
-        Unavailable => {
-            "Cannot reach BlueZ or scan. Check bluetooth.service and the system bus, then retry."
-        }
+        Unavailable => "Turn on Bluetooth and check that bluetooth.service is running.",
         Denied => {
             "Bluetooth access denied. Check BlueZ system bus permissions for your desktop account and retry."
         }
+
         Connect => {
             "Bluetooth connection failed. Check BlueZ access, wake the controller and scan again."
         }
@@ -234,6 +302,7 @@ pub fn bluetooth_recovery(issue: ns2pro_dbus::BluetoothIssue) -> &'static str {
             "Bluetooth initialization failed. Check GATT write access and close other controller software."
         }
         Reports => "Bluetooth input stopped or was invalid. Wake the controller and reconnect.",
+
         Output => OUTPUT_FAILED,
         NativeDenied => NATIVE_DENIED,
         OutputDenied => OUTPUT_DENIED,
