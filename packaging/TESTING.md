@@ -6,6 +6,9 @@ unit and no build tools. Leave the optional uinput rule disabled. Use
 administrator access for APT only. Keep the VM separate from real saved
 controllers, pairings and desktop settings.
 
+For the separate [Ubuntu LTS rehearsal](UBUNTU.md), use a clean Ubuntu
+snapshot and record results independently of Debian.
+
 Copy [check-package](check-package) and two verified packages into a test
 directory. Use `current.deb` for the candidate and `previous.deb` for a
 lower version built locally on a separate machine. Verify each original
