@@ -55,7 +55,7 @@ install -Dm644 "../systemd/$unit" -t "$root/usr/lib/systemd/user"
 sed -i 's|^ExecStart=%h/.local/bin/|ExecStart=/usr/bin/|' "$root/usr/lib/systemd/user/$unit"
 grep -qx 'ExecStart=/usr/bin/ns2pro-daemon' "$root/usr/lib/systemd/user/$unit"
 
-install -Dm644 ../udev/70-ns2pro.rules -t "$root/usr/lib/udev/rules.d"
+install -Dm644 ../udev/70-ns2pro.rules ../udev/71-ns2pro-joystick.rules -t "$root/usr/lib/udev/rules.d"
 install -Dm644 ../udev/optional/71-ns2pro-uinput.rules -t "$doc/examples"
 
 install -m644 ../LICENSE "$doc/copyright"

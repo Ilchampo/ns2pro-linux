@@ -73,7 +73,7 @@ systemctl --user daemon-reload
 
 The preview has no package configuration files. Both operations remove
 the binaries, launcher, icon, D-Bus activation file, user unit, controller
-rule and packaged documentation. Neither deletes user preferences in
+rules and packaged documentation. Neither deletes user preferences in
 `$XDG_STATE_HOME/ns2pro-linux/bluetooth` (normally
 `~/.local/state/ns2pro-linux/bluetooth`). These contain private controller
 addresses. Use **Forget** before uninstalling if you want to clear a saved
@@ -91,9 +91,12 @@ udev, dbus-user-session, systemd, the Adwaita icon theme and the SVG loader
 are explicit dependencies. Demo playback needs neither a Bluetooth adapter
 nor a running BlueZ service.
 
-The package installs the model-specific controller rule. Reconnect the
-controller after installation. No user is added to a group. Native input
-needs no virtual output access. If fallback is required, read the
+The package installs model-specific access and joystick rules. Reconnect
+the controller after installation or removal. No user is added to a group.
+Complete native gamepads need no virtual output access. On Debian 13 the
+incomplete generic USB mapping needs the daemon and virtual output for
+gameplay. See the [mapping details and opt-out](https://github.com/Ilchampo/ns2pro-linux/blob/main/udev/README.md#partial-usb-joystick)
+and read the
 [access guide](https://github.com/Ilchampo/ns2pro-linux/blob/main/udev/README.md)
 before granting input injection. The optional rule is an inactive example
 in `/usr/share/doc/ns2pro-linux/examples/`. Use that path in place of the

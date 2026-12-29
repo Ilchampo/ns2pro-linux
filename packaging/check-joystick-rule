@@ -1,0 +1,71 @@
+#!/bin/bash
+# Run with umockdev on Debian 13 in the disposable CI container.
+set -euo pipefail
+
+mock=$(mktemp)
+trap 'rm -f "$mock"' EXIT
+
+check() {
+    local expected=$1 driver=$2 bus=$3 vendor=$4 product=$5 axes=$6 node=$7
+    local minor=64
+    if [[ $node == js0 ]]; then minor=0; fi
+
+    cat > "$mock" <<FIXTURE
+P: /devices/controller
+E: SUBSYSTEM=hid
+E: DRIVER=$driver
+L: driver=../../bus/hid/drivers/$driver
+
+P: /devices/controller/input/input0
+E: SUBSYSTEM=input
+A: id/bustype=$bus
+A: id/vendor=$vendor
+A: id/product=$product
+A: capabilities/abs=$axes
+A: capabilities/ev=10001b
+A: capabilities/key=1f 0 0 0 0 0 0 ffff000000000000 0 0 0 0
+A: capabilities/rel=0
+A: properties=0
+A: name=Test controller
+
+P: /devices/controller/input/input0/$node
+N: input/$node
+E: SUBSYSTEM=input
+E: DEVNAME=/dev/input/$node
+E: MAJOR=13
+E: MINOR=$minor
+A: dev=13:$minor
+FIXTURE
+
+    local result
+    echo "Checking $driver $bus $vendor $product $axes $node ($expected)"
+    result=$(umockdev-run -d "$mock" -- udevadm test "/sys/devices/controller/input/input0/$node" 2>&1) || {
+        echo "$result" >&2
+        return 1
+    }
+
+    grep -Eq 'CURRENT_TAGS=.*:uaccess:' <<< "$result"
+    if [[ $expected == partial ]]; then
+        grep -Eq '^ *ID_CLASS=none$' <<< "$result"
+        if grep -q 'ID_INPUT_JOYSTICK=' <<< "$result"; then
+            echo "Incomplete native joystick still advertised" >&2
+            return 1
+        fi
+    else
+        grep -Eq '^ *ID_INPUT_JOYSTICK=1$' <<< "$result"
+        if grep -q 'ID_CLASS=none' <<< "$result"; then
+            echo "Unexpected classification change" >&2
+            return 1
+        fi
+    fi
+}
+
+# Vary one identity check at a time. The virtual pad has its own bus and IDs.
+check partial hid-generic 0003 057e 2069 2b event0
+check partial hid-generic 0003 057e 2069 2b js0
+check native hid-generic 0003 057e 2069 3001b event0
+check native hid-nintendo 0003 057e 2069 2b event0
+check native hid-generic 0005 057e 2069 2b event0
+check native hid-generic 0003 057e 2009 2b event0
+check native hid-generic 0003 045e 2069 2b event0
+check virtual uinput 0006 0000 0000 3001b event0
