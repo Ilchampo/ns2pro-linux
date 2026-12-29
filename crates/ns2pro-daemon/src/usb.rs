@@ -18,7 +18,7 @@ use ns2pro_core::{Report, Session};
 use ns2pro_dbus::{Device, Transport, UsbIssue};
 
 const SCAN: Duration = Duration::from_millis(250);
-const HID_RETRIES: usize = 4;
+const ACCESS_RETRIES: usize = 4;
 const PROBE: Duration = Duration::from_millis(200);
 const TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -96,6 +96,7 @@ trait Config {
 trait Input {
     type Claim: Config;
 
+    fn present(&self) -> bool;
     fn native(&self) -> Result<NativeInput>;
     fn claim(&self) -> Result<Self::Claim>;
     fn read(&mut self, timeout: Duration, buffer: &mut [u8]) -> Result<usize>;
@@ -158,13 +159,56 @@ fn next_report(
     }
 }
 
-fn stream(
-    mut input: impl Input,
+// The seat can grant hidraw and evdev access at different times. Share one
+// wait budget across startup, never across sessions or live reports.
+struct StartupAccess<'a> {
+    current: &'a dyn Fn() -> bool,
+    wait: &'a mut dyn FnMut(Duration),
+    retries: usize,
+}
+
+impl StartupAccess<'_> {
+    fn retry<T>(&mut self, denied: Error, mut probe: impl FnMut() -> Result<T>) -> Result<T> {
+        loop {
+            if !(self.current)() {
+                return Err(Error::Cancelled);
+            }
+
+            match probe() {
+                Err(error) if error == denied && self.retries > 0 => {
+                    self.retries -= 1;
+                    (self.wait)(SCAN);
+                }
+                result => return result,
+            }
+        }
+    }
+
+    fn native(&mut self, input: &impl Input) -> Result<NativeInput> {
+        self.retry(Error::NativeDenied, || {
+            let status = input.native();
+            // A reused event node must not make the old session ready.
+            if !input.present() {
+                return Err(Error::Removed);
+            }
+            status
+        })
+    }
+}
+
+fn stream<I: Input>(
+    open: impl FnMut() -> Result<I>,
     current: impl Fn() -> bool,
+    mut wait: impl FnMut(Duration),
     mut publish: impl FnMut(Report, NativeInput) -> Result<()>,
 ) -> Result<()> {
-    // Fail early on access errors before sending any configuration commands.
-    input.native()?;
+    let mut access = StartupAccess {
+        current: &current,
+        wait: &mut wait,
+        retries: ACCESS_RETRIES,
+    };
+    let mut input = access.retry(Error::Denied, open)?;
+    access.native(&input)?;
 
     let mut report = match next_report(&mut input, PROBE, &current) {
         Err(Error::Timeout) if current() => {
@@ -175,7 +219,7 @@ fn stream(
     };
 
     // A native gamepad can appear while the first HID read is pending.
-    let mut native = input.native()?;
+    let mut native = access.native(&input)?;
     let mut checked = Instant::now();
 
     loop {
@@ -271,31 +315,13 @@ pub fn watch(state: Arc<Mutex<Playback>>) {
 fn connect<I: Input>(
     state: &Mutex<Playback>,
     session: &Session,
-    mut open: impl FnMut() -> Result<I>,
-    mut wait: impl FnMut(Duration),
+    open: impl FnMut() -> Result<I>,
+    wait: impl FnMut(Duration),
 ) -> Result<()> {
-    // Discovery can precede the active seat's hidraw ACL. Keep the original
-    // session pending, and never replay configuration or a live stream.
-    let mut retries = HID_RETRIES;
-    loop {
-        if !state.lock().unwrap().usb_current(session) {
-            return Err(Error::Cancelled);
-        }
-
-        match open() {
-            Err(Error::Denied) if retries > 0 => {
-                retries -= 1;
-                wait(SCAN);
-            }
-            result => return serve(result?, state, session),
-        }
-    }
-}
-
-fn serve(reader: impl Input, state: &Mutex<Playback>, session: &Session) -> Result<()> {
     stream(
-        reader,
+        open,
         || state.lock().unwrap().usb_current(session),
+        wait,
         |report, native| state.lock().unwrap().usb_report(session, report, native),
     )
 }

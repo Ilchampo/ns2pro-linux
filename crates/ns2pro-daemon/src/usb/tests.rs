@@ -82,6 +82,8 @@ fn only_the_vendor_interface_with_both_bulk_directions_qualifies() {
 
 #[derive(Default)]
 struct Trace {
+    removed: bool,
+    native_probes: VecDeque<Result<NativeInput>>,
     claims: usize,
     writes: Vec<Vec<u8>>,
     released: bool,
@@ -112,6 +114,23 @@ impl Script {
     }
 }
 
+fn open_once(script: Script) -> impl FnMut() -> Result<Script> {
+    let mut reader = Some(script);
+    move || Ok(reader.take().expect("unexpected HID reopen"))
+}
+
+fn unexpected_retry(_: Duration) {
+    panic!("unexpected access retry");
+}
+
+fn run_script(
+    script: Script,
+    current: impl Fn() -> bool,
+    publish: impl FnMut(Report, NativeInput) -> Result<()>,
+) -> Result<()> {
+    stream(open_once(script), current, |_| {}, publish)
+}
+
 impl Drop for Script {
     fn drop(&mut self) {
         self.log.borrow_mut().closed = true;
@@ -138,8 +157,16 @@ impl Input for Script {
         Ok(Claim(self.log.clone(), self.reply_error))
     }
 
+    fn present(&self) -> bool {
+        !self.log.borrow().removed
+    }
+
     fn native(&self) -> Result<NativeInput> {
-        self.native
+        self.log
+            .borrow_mut()
+            .native_probes
+            .pop_front()
+            .unwrap_or(self.native)
     }
 
     fn read(&mut self, timeout: Duration, buf: &mut [u8]) -> Result<usize> {
@@ -208,7 +235,7 @@ fn first_report_uses_native_input_status_after_the_read() {
             script.reads.extend([Ok(held().usb), Err(Error::Removed)]);
 
             let mut published = Vec::new();
-            let result = stream(
+            let result = run_script(
                 script,
                 || true,
                 |_, native| {
@@ -242,7 +269,7 @@ fn silent_controller_configures_once_then_only_decoded_reports_reach_output() {
         .extend([Ok(vec![9; 63]), Ok(case.usb), Err(Error::Removed)]);
 
     let mut received = Vec::new();
-    let result = stream(
+    let result = run_script(
         script,
         || true,
         |report, native| {
@@ -303,7 +330,7 @@ fn failures_release_every_acquired_resource_without_publishing() {
         };
 
         assert_eq!(
-            stream(script, || true, |_, _| panic!("premature input")),
+            run_script(script, || true, |_, _| panic!("premature input")),
             Err(fault)
         );
 
@@ -329,13 +356,16 @@ fn unknown_native_access_and_cancellation_never_enable_fallback() {
     let mut script = Script::new(&log);
     script.native = Err(Error::Denied);
 
-    assert_eq!(stream(script, || true, |_, _| panic!()), Err(Error::Denied));
+    assert_eq!(
+        run_script(script, || true, |_, _| panic!()),
+        Err(Error::Denied)
+    );
     assert!(log.borrow().closed);
     assert_eq!(log.borrow().claims, 0);
 
     let log = Log::default();
     assert_eq!(
-        stream(
+        run_script(
             Script::new(&log),
             || log.borrow().writes.is_empty(),
             |_, _| panic!()
@@ -430,7 +460,7 @@ fn cold_start_native_stream_timeout_and_replug_invalidate_old_handles() {
     script.native = Ok(NativeInput::Usable);
     script.reads = [Ok(held().usb), Ok(vec![9]), Err(Error::Timeout)].into();
     let state = Mutex::new(service);
-    let fault = serve(script, &state, &session).unwrap_err();
+    let fault = connect(&state, &session, open_once(script), unexpected_retry).unwrap_err();
     assert_eq!(fault, Error::Timeout);
     assert_eq!(log.borrow().claims, 0);
     assert!(log.borrow().closed);
@@ -516,7 +546,7 @@ fn hotplug_initializes_then_unplug_clears_held_controls_and_power() {
     script.reads.extend([Ok(held().usb), Err(Error::Removed)]);
 
     let state = Mutex::new(service);
-    let fault = serve(script, &state, &session).unwrap_err();
+    let fault = connect(&state, &session, open_once(script), unexpected_retry).unwrap_err();
     assert_eq!(fault, Error::Removed);
     state.lock().unwrap().usb_failed(&session, fault);
     assert!(log.borrow().released && log.borrow().closed);
@@ -704,4 +734,131 @@ fn removal_during_access_retry_returns_to_discovery() {
             assert!(service.usb_request().is_none());
         }
     }
+}
+
+#[test]
+fn delayed_native_access_before_and_after_configuration_starts_once() {
+    let (mut service, changes) = service();
+    Catalog::default().refresh(vec![port("attached")], &mut service);
+    let (_, session) = service.usb_request().unwrap();
+    let output = service.gamepad.record_writes();
+    let state = Mutex::new(service);
+    let log = Log::default();
+    log.borrow_mut().native_probes = [
+        Err(Error::NativeDenied),
+        Ok(NativeInput::Unavailable),
+        Err(Error::NativeDenied),
+        Ok(NativeInput::Unavailable),
+    ]
+    .into();
+    let mut script = Script::new(&log);
+    script.reads.extend([Ok(held().usb), Err(Error::Removed)]);
+    let mut opens = [Err(Error::Denied), Ok(script)].into_iter();
+    let mut waits = Vec::new();
+
+    let result = connect(
+        &state,
+        &session,
+        || opens.next().expect("must not reopen HID for evdev"),
+        |delay| {
+            let service = state.try_lock().unwrap();
+            assert!(service.usb_current(&session));
+            assert!(service.usb_issue.is_none());
+            assert_eq!(service.current.input, Snapshot::default().input);
+            assert!(output.lock().unwrap().is_empty());
+            waits.push((delay, log.borrow().claims));
+        },
+    );
+
+    assert_eq!(result, Err(Error::Removed));
+    assert_eq!(waits, [(SCAN, 0), (SCAN, 0), (SCAN, 1)]);
+    assert_eq!(log.borrow().writes.len(), 4);
+    assert!(log.borrow().released && log.borrow().closed);
+    assert_eq!(output.lock().unwrap().len(), 1);
+    assert_eq!(changes.try_recv().unwrap().usb, Availability::Unavailable);
+    let ready = changes.try_recv().unwrap();
+    assert_eq!(ready.usb, Availability::Ready);
+    assert!(ready.input.pressed.contains(&Button::A));
+    assert!(changes.is_empty());
+}
+
+#[test]
+fn native_denial_uses_only_the_remaining_startup_budget() {
+    let (mut service, _changes) = service();
+    Catalog::default().refresh(vec![port("attached")], &mut service);
+    let (_, session) = service.usb_request().unwrap();
+    let state = Mutex::new(service);
+    let log = Log::default();
+    let mut script = Script::new(&log);
+    script.native = Err(Error::NativeDenied);
+    let mut opens = [Err(Error::Denied), Ok(script)].into_iter();
+    let mut elapsed = Duration::ZERO;
+    let result = connect(
+        &state,
+        &session,
+        || opens.next().unwrap(),
+        |delay| {
+            elapsed += delay;
+            assert!(elapsed <= Duration::from_secs(1));
+        },
+    );
+
+    assert_eq!(result, Err(Error::NativeDenied));
+    assert_eq!(elapsed, Duration::from_secs(1));
+    assert_eq!(log.borrow().claims, 0);
+    let mut service = state.into_inner().unwrap();
+    service.usb_failed(&session, result.unwrap_err());
+    assert_eq!(service.usb_issue, Some(UsbIssue::NativeDenied));
+    assert_eq!(service.current.usb, Availability::PermissionDenied);
+    assert!(service.usb_request().is_none());
+}
+
+#[test]
+fn cancellation_during_native_retry_discards_the_first_report() {
+    let (mut service, changes) = service();
+    Catalog::default().refresh(vec![port("attached")], &mut service);
+    let (id, session) = service.usb_request().unwrap();
+    let state = Mutex::new(service);
+    let log = Log::default();
+    let mut script = Script::new(&log);
+    script.reads = [Ok(held().usb)].into();
+    script.native_after_read = Some(Err(Error::NativeDenied));
+
+    let result = connect(&state, &session, open_once(script), |_| {
+        let mut service = state.lock().unwrap();
+        service.disconnect().unwrap();
+        service.connect(id).unwrap();
+    });
+
+    assert_eq!(result, Err(Error::Cancelled));
+    assert_eq!(log.borrow().claims, 0);
+    assert!(log.borrow().closed);
+    while let Ok(snapshot) = changes.try_recv() {
+        assert_ne!(snapshot.usb, Availability::Ready);
+    }
+    assert!(!state.lock().unwrap().usb_current(&session));
+}
+
+#[test]
+fn replacement_during_native_retry_cannot_publish_a_buffered_report() {
+    let log = Log::default();
+    let mut script = Script::new(&log);
+    script.reads = [Ok(held().usb)].into();
+    log.borrow_mut().native_probes = [
+        Ok(NativeInput::Unavailable),
+        Err(Error::NativeDenied),
+        Ok(NativeInput::Usable),
+    ]
+    .into();
+
+    let result = stream(
+        open_once(script),
+        || true,
+        |_| log.borrow_mut().removed = true,
+        |_, _| panic!("stale input reached output"),
+    );
+
+    assert_eq!(result, Err(Error::Removed));
+    assert!(log.borrow().closed);
+    assert_eq!(log.borrow().claims, 0);
 }

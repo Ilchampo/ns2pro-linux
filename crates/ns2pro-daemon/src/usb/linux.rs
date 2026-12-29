@@ -93,6 +93,10 @@ impl<'a> Reader<'a> {
 impl Input for Reader<'_> {
     type Claim = Bulk;
 
+    fn present(&self) -> bool {
+        self.port.present()
+    }
+
     fn native(&self) -> Result<NativeInput> {
         self.native_input().map_err(|error| match error {
             Error::Denied => Error::NativeDenied,
