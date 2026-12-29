@@ -29,6 +29,9 @@ enum Scenario {
     Stream,
     Timeout,
     Unresolved,
+    Delayed,
+    StalledCleanup,
+    MissingService,
     NoInput,
     Denied,
     RejectedWrite,
@@ -63,10 +66,15 @@ impl Link for Script {
     }
 
     async fn resolve(&self) -> Result<(), Fault> {
-        if self.scenario == Scenario::Unresolved {
-            return std::future::pending().await;
+        match self.scenario {
+            Scenario::Unresolved | Scenario::StalledCleanup => std::future::pending().await,
+            Scenario::Delayed => {
+                tokio::time::sleep(SETUP - Duration::from_millis(100)).await;
+                Ok(())
+            }
+            Scenario::MissingService => Err(Fault::Missing),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     async fn channels(&self, _: ()) -> Result<impl Channels, Fault> {
@@ -84,6 +92,10 @@ impl Link for Script {
     }
 
     async fn close(&mut self) -> Result<(), Fault> {
+        if self.scenario == Scenario::StalledCleanup {
+            return std::future::pending().await;
+        }
+
         let mut log = self.log.borrow_mut();
         assert_eq!(log.subscribed, log.released);
         assert!(!log.closed);
@@ -244,6 +256,7 @@ async fn failures_report_the_stage_and_release_all_resources() {
     for (scenario, issue) in [
         (Timeout, Issue::Connect),
         (Unresolved, Issue::Services),
+        (MissingService, Issue::Services),
         (NoInput, Issue::Characteristics),
         (Denied, Issue::Subscribe),
         (RejectedWrite, Issue::Initialize),
@@ -257,7 +270,7 @@ async fn failures_report_the_stage_and_release_all_resources() {
 
         let trace = log.borrow();
         assert!(trace.closed);
-        if issue == Issue::Characteristics {
+        if matches!(issue, Issue::Services | Issue::Characteristics) {
             assert!(!trace.subscribed);
             assert!(trace.writes.is_empty());
         }
@@ -350,4 +363,68 @@ async fn denied_native_probe_is_distinct_from_bluez_denial_and_never_enables_fal
     assert!(idle.active.is_none());
     assert_eq!(idle.input, Snapshot::default().input);
     assert!(changes.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn delayed_service_requires_live_reports_before_ready() {
+    let (state, attempt, changes) = connecting();
+    let (link, send, log) = script(Scenario::Delayed);
+    for name in ["idle", "button-A"] {
+        send.try_send(packet(PRO_UUID, name)).unwrap();
+    }
+
+    let check = async {
+        tokio::time::sleep(SETUP / 2).await;
+        assert!(changes.is_empty());
+        assert!(!log.borrow().subscribed);
+        let ready = changes.recv().await.unwrap();
+        assert!(ready.active.unwrap().connected);
+        assert_eq!(ready.input.pressed, [Button::A]);
+        state.lock().unwrap().disconnect().unwrap();
+    };
+    tokio::join!(serve(&state, &attempt, link), check);
+    assert!(log.borrow().closed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_or_lost_discovery_does_not_wait_for_timeout_or_subscribe() {
+    for cancel in [true, false] {
+        let (state, attempt, changes) = connecting();
+        let (link, _send, log) = script(Scenario::Unresolved);
+        let loss = link.loss.clone();
+        let start = Instant::now();
+
+        let stop = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if cancel {
+                state.lock().unwrap().disconnect().unwrap();
+            } else {
+                loss.notify_one();
+            }
+        };
+        tokio::join!(serve(&state, &attempt, link), stop);
+
+        assert!(start.elapsed() < SETUP);
+        assert!(log.borrow().closed && !log.borrow().subscribed);
+        assert!(changes.try_recv().unwrap().active.is_none());
+        assert_eq!(
+            state.lock().unwrap().bluetooth.issue(),
+            (!cancel).then_some(Issue::Services)
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_cleanup_is_bounded_and_never_delays_neutral_input() {
+    let (state, attempt, changes) = connecting();
+    let (link, _send, _) = script(Scenario::StalledCleanup);
+    let start = Instant::now();
+    let check = async {
+        let idle = changes.recv().await.unwrap();
+        assert!(idle.active.is_none());
+        assert_eq!(idle.input, Snapshot::default().input);
+        assert_eq!(start.elapsed(), SETUP);
+    };
+    tokio::join!(serve(&state, &attempt, link), check);
+    assert_eq!(start.elapsed(), SETUP + CLOSE);
 }

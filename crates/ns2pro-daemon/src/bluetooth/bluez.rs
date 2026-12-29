@@ -1,3 +1,4 @@
+mod att;
 mod channels;
 
 use super::{
@@ -145,16 +146,41 @@ impl From<bluer::Error> for Fault {
 pub(super) struct Connection {
     device: Option<bluer::Device>,
     owned: bool,
+    direct: Option<att::Link>,
+}
+
+pub(super) enum InputService {
+    Managed(Service),
+    Direct(att::Service),
 }
 
 impl Link for Connection {
-    type Service = Service;
+    type Service = InputService;
 
     async fn open(&mut self, attempt: &Attempt) -> Result<Lost, Fault> {
         // A separate session scopes even a partially started subscription to
         // this attempt. Never use a cached GATT handle from an earlier link.
         let adapter = Session::new().await?.adapter(&attempt.adapter)?;
         let device = adapter.device(bluer::Address(attempt.address))?;
+        if device.is_blocked().await? {
+            return Err(Fault::Denied);
+        }
+
+        // Keep BlueZ in control of existing connections and bonds. Only use
+        // primary-only discovery for a matching, unpaired LE controller.
+        if !device.is_connected().await? && !device.is_paired().await? {
+            let data = device.manufacturer_data().await?.unwrap_or_default();
+            if data
+                .get(&COMPANY)
+                .is_some_and(|bytes| super::pro_controller(COMPANY, bytes))
+            {
+                self.direct = Some(att::Link::new(&adapter, &device).await?);
+                self.device = Some(device);
+                // Socket EOF reports loss even while discovering attributes.
+                return Ok(Box::pin(std::future::pending()));
+            }
+        }
+
         let mut events = device.events().await?;
         self.device = Some(device);
 
@@ -171,6 +197,11 @@ impl Link for Connection {
     }
 
     async fn connect(&mut self) -> Result<(), Fault> {
+        if let Some(direct) = &mut self.direct {
+            eprintln!("ns2pro-daemon: Bluetooth primary service discovery");
+            return direct.connect().await;
+        }
+
         let device = self.device.as_ref().ok_or(Fault::Lost)?;
         if !device.is_connected().await? {
             // Disconnect also cancels a pending BlueZ Connect on timeout.
@@ -184,18 +215,22 @@ impl Link for Connection {
         Ok(())
     }
 
-    async fn resolve(&self) -> Result<Service, Fault> {
+    async fn resolve(&self) -> Result<InputService, Fault> {
+        if let Some(direct) = &self.direct {
+            return direct.resolve().await.map(InputService::Direct);
+        }
+
         // BlueR waits for ServicesResolved before listing services.
         for service in self.device.as_ref().ok_or(Fault::Lost)?.services().await? {
             if service.uuid().await?.to_string() == INPUT_SERVICE {
-                return Ok(service);
+                return Ok(InputService::Managed(service));
             }
         }
 
         Err(Fault::Missing)
     }
 
-    async fn channels(&self, service: Service) -> Result<impl Channels, Fault> {
+    async fn channels(&self, service: InputService) -> Result<impl Channels, Fault> {
         channels::discover(service).await
     }
 
@@ -212,6 +247,11 @@ impl Link for Connection {
     }
 
     async fn close(&mut self) -> Result<(), Fault> {
+        if self.direct.take().is_some() {
+            // Dropping our last socket reference closes only this ATT link.
+            return Ok(());
+        }
+
         // BlueR schedules StopNotify when the stream drops. Give that task
         // a turn to send it before requesting a device disconnect.
         tokio::task::yield_now().await;

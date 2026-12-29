@@ -162,8 +162,23 @@ dbus-run-session -- sh -ec '
 ### Connection and hardware checks
 
 The daemon allows 10 seconds for a new connection and 5 seconds per setup
-step. It waits for resolved services and looks up the Nintendo service and
-characteristics by [GATT UUID](https://github.com/ndeadly/switch2_controller_research/blob/master/bluetooth_interface.md#gatt-attributes).
+step. BlueZ handles scanning and device selection. For a disconnected,
+unpaired controller with a matching manufacturer advertisement, the daemon
+opens a Linux LE ATT socket on the selected adapter. It negotiates an MTU
+large enough for a complete report, discovers primary services and reads
+characteristic declarations within the Nintendo service. Before enabling
+notifications it verifies the configuration descriptor after the input value.
+Closing the last socket reference releases the connection.
+
+This path avoids the optional secondary service query implicated in
+[upstream BlueZ timeout reports](https://www.spinics.net/lists/linux-bluetooth/msg127006.html).
+The exact cause of the timeout on Debian 13 remains unconfirmed. For paired
+or already connected controllers the daemon continues to use BlueZ GATT.
+It respects blocked devices and does not pair, change trust, claim an entire
+adapter or change Bluetooth configuration. A BlueZ disconnect has a separate
+four-second limit after controls have been cleared.
+
+Both paths look up the service and characteristics by [GATT UUID](https://github.com/ndeadly/switch2_controller_research/blob/master/bluetooth_interface.md#gatt-attributes).
 It prefers the Pro input characteristic (report `0x09`) and uses the common
 one (`0x05`) if Pro notifications are unavailable during discovery.
 After [subscribing](https://docs.rs/bluer/0.17.4/bluer/gatt/remote/struct.Characteristic.html#method.notify),

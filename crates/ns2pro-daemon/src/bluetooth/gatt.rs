@@ -13,6 +13,9 @@ use std::{future::Future, pin::Pin, sync::Mutex, time::Duration};
 use tokio::time::{Instant, timeout};
 
 const CONNECT: Duration = Duration::from_secs(10);
+// BlueZ can take several seconds to release a link after setup fails.
+// Neutral input is published before this wait. The unit stops after 5 s.
+const CLOSE: Duration = Duration::from_secs(4);
 const SETUP: Duration = Duration::from_secs(5);
 const NATIVE_PROBE: Duration = Duration::from_millis(250);
 const SILENCE: Duration = Duration::from_secs(2);
@@ -306,10 +309,7 @@ pub(super) async fn serve(state: &Mutex<Playback>, attempt: &Attempt, mut link: 
     // Neutralize immediately, even if BlueZ stalls during teardown.
     state.lock().unwrap().end_bluetooth(attempt, failure);
 
-    if !matches!(
-        timeout(Duration::from_secs(1), link.close()).await,
-        Ok(Ok(()))
-    ) {
+    if !matches!(timeout(CLOSE, link.close()).await, Ok(Ok(()))) {
         eprintln!("ns2pro-daemon: Bluetooth disconnect failed");
     }
 }
