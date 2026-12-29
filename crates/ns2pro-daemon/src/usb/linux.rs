@@ -49,15 +49,16 @@ impl<'a> Reader<'a> {
             OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
             Mode::empty(),
         )
-        .map_err(io::Error::from)?;
+        .map_err(io::Error::from);
 
+        // A reused node belongs to a new attempt, even if access was denied.
         if !port.present() {
             return Err(Error::Removed);
         }
 
         Ok(Self {
             port,
-            hid: fd.into(),
+            hid: fd?.into(),
         })
     }
 
@@ -91,6 +92,10 @@ impl<'a> Reader<'a> {
 
 impl Input for Reader<'_> {
     type Claim = Bulk;
+
+    fn present(&self) -> bool {
+        self.port.present()
+    }
 
     fn native(&self) -> Result<NativeInput> {
         self.native_input().map_err(|error| match error {
