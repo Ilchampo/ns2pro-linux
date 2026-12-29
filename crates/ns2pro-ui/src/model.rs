@@ -292,7 +292,7 @@ pub fn bluetooth_recovery(issue: ns2pro_dbus::BluetoothIssue) -> &'static str {
             "Bluetooth connection failed. Check BlueZ access, wake the controller and scan again."
         }
         Services => {
-            "Bluetooth services did not resolve. Check BlueZ access, wake the controller and retry."
+            "Controller input service unavailable. Hold SYNC until the lights flash, then scan and connect again."
         }
         Characteristics => {
             "Required Bluetooth controls are unavailable. Scan for the Pro Controller again."
