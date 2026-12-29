@@ -105,6 +105,7 @@ jobs:
           docker run --rm -v "$PWD/target/preview:/preview:ro" -w /preview \
             -v "$PWD/packaging/test-desktop.py:/test-desktop.py:ro" \
             -v "$PWD/packaging/check-package:/check-package:ro" \
+            -v "$PWD/packaging/check-joystick-rule:/check-joystick-rule:ro" \
             -e GITHUB_SHA debian:13-slim bash -ec '
               sha256sum -c *.deb.sha256 watch-power.sha256
               test "$(dpkg-deb -f ./*.deb X-Source-Revision)" = "$GITHUB_SHA"
@@ -112,8 +113,9 @@ jobs:
               apt-get update
               apt-get install -y --no-install-recommends ./*.deb
               apt-get install -y --no-install-recommends xvfb xauth python3-pyatspi \
-                libglib2.0-bin at-spi2-core fonts-cantarell
+                libglib2.0-bin at-spi2-core fonts-cantarell umockdev
               useradd -m tester
+              runuser -u tester -- /check-joystick-rule
               test_desktop() {
                 runuser -u tester -- env GTK_A11Y=atspi GSK_RENDERER=cairo \
                   timeout 90s dbus-run-session -- xvfb-run -a python3 /test-desktop.py

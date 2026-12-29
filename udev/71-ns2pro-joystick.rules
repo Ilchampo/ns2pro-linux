@@ -1,0 +1,13 @@
+# Debian 13 hid-generic exposes X, Y, RX and RZ but no hat on this USB
+# controller. Keep evdev accessible for probing. Let the virtual pad supply
+# game input. A complete native driver, Bluetooth and uinput never match.
+ACTION!="add|change", GOTO="ns2pro_joystick_end"
+SUBSYSTEM!="input", GOTO="ns2pro_joystick_end"
+KERNEL!="event[0-9]*|js[0-9]*", GOTO="ns2pro_joystick_end"
+ENV{ID_INPUT_JOYSTICK}!="1", GOTO="ns2pro_joystick_end"
+DRIVERS=="hid-generic", ENV{.NS2PRO_GENERIC}="1"
+
+# SDL 2 guesses from the same incomplete capabilities if ID_CLASS is absent.
+ENV{.NS2PRO_GENERIC}=="1", ATTRS{id/bustype}=="0003", ATTRS{id/vendor}=="057e", ATTRS{id/product}=="2069", ATTRS{capabilities/abs}=="2b", ENV{ID_INPUT_JOYSTICK}="", ENV{ID_CLASS}="none"
+
+LABEL="ns2pro_joystick_end"

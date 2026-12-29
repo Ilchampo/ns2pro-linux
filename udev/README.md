@@ -52,6 +52,29 @@ ACL of the **specific** affected node locally with `getfacl` from the `acl`
 package. Do not share this output. To undo a manual install, remove only
 the file you installed, reload the rules and reconnect the controller.
 
+## Partial USB joystick
+
+On the tested Debian 13 kernel, `hid-generic` exposes a USB joystick with
+axis mask `2b` (X, Y, RX and RZ). SDL 2.32.4 mapped neither the D-pad nor
+the right stick. The daemon already rejects that mapping for gameplay.
+[71-ns2pro-joystick.rules](71-ns2pro-joystick.rules) removes the joystick
+classification from just those USB event and js nodes for `057e:2069`.
+An explicit legacy class keeps [SDL 2](https://github.com/libsdl-org/SDL/blob/release-2.32.4/src/core/linux/SDL_udev.c#L421-L435)
+from guessing the same incomplete mapping. Access tags, raw device nodes,
+Bluetooth and full native mappings remain unchanged.
+
+The package installs this rule for all users. It applies even when the
+daemon is stopped. **Games using udev need the daemon and working virtual
+output on this mapping.** Clients that bypass udev may still see both
+devices. For a manual install, copy this rule alongside the controller
+rule above and reload the rules before replugging.
+
+To keep the generic mapping instead, an administrator can mask the
+packaged rule with a symlink to `/dev/null` at
+`/etc/udev/rules.d/71-ns2pro-joystick.rules` if that path is unused.
+Remove only that symlink to restore the packaged behavior. After either
+change reload the rules, reconnect the pad and restart the game.
+
 ## Optional virtual output
 
 **Grant this only to a trusted account.** Linux [uinput](https://docs.kernel.org/input/uinput.html)
