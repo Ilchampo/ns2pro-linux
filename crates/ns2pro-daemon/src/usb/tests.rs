@@ -573,3 +573,135 @@ fn permission_failures_identify_the_operation_and_clear_on_retry() {
         assert!(s.usb_issue.is_none());
     }
 }
+
+#[test]
+fn delayed_hid_access_starts_one_stream_without_replugging() {
+    let (mut service, changes) = service();
+    let mut catalog = Catalog::default();
+    catalog.refresh(vec![port("attached")], &mut service);
+    let (_, session) = service.usb_request().unwrap();
+    let state = Mutex::new(service);
+    let log = Log::default();
+    let mut script = Script::new(&log);
+    script.native = Ok(NativeInput::Usable);
+    script.reads.extend([Ok(held().usb), Err(Error::Removed)]);
+
+    let mut opens = [Err(Error::Denied), Err(Error::Denied), Ok(script)].into_iter();
+    let mut waits = Vec::new();
+    let result = connect(
+        &state,
+        &session,
+        || opens.next().expect("stream must not restart"),
+        |delay| {
+            let service = state
+                .try_lock()
+                .expect("never sleep under the service lock");
+            assert!(service.usb_current(&session));
+            assert!(service.usb_issue.is_none());
+            waits.push(delay);
+        },
+    );
+
+    assert_eq!(result, Err(Error::Removed));
+    assert_eq!(waits, [SCAN; 2]);
+    assert_eq!(log.borrow().claims, 1);
+    assert_eq!(changes.try_recv().unwrap().usb, Availability::Unavailable);
+    let ready = changes.try_recv().unwrap();
+    assert_eq!(ready.usb, Availability::Ready);
+    assert!(ready.input.pressed.contains(&Button::A));
+    assert!(changes.is_empty());
+}
+
+#[test]
+fn permanent_hid_denial_stops_until_an_explicit_retry() {
+    let (mut service, _changes) = service();
+    let mut catalog = Catalog::default();
+    catalog.refresh(vec![port("attached")], &mut service);
+    let (id, session) = service.usb_request().unwrap();
+    let state = Mutex::new(service);
+    let mut elapsed = Duration::ZERO;
+    let result = connect::<Script>(
+        &state,
+        &session,
+        || Err(Error::Denied),
+        |delay| {
+            elapsed += delay;
+            assert!(elapsed <= Duration::from_secs(1));
+        },
+    );
+
+    assert_eq!(result, Err(Error::Denied));
+    assert_eq!(elapsed, Duration::from_secs(1));
+    let mut service = state.into_inner().unwrap();
+    service.usb_failed(&session, result.unwrap_err());
+    catalog.refresh(vec![port("attached")], &mut service);
+    assert!(service.usb_request().is_none());
+    assert_eq!(service.usb_issue, Some(UsbIssue::HidrawDenied));
+    assert_eq!(service.current.usb, Availability::PermissionDenied);
+    service.connect(id).unwrap();
+    assert!(!service.usb_current(&session));
+}
+
+#[test]
+fn cancelled_attempt_never_reopens_a_reused_node() {
+    for disconnect in [true, false] {
+        let (mut service, _changes) = service();
+        let mut catalog = Catalog::default();
+        catalog.refresh(vec![port("attached")], &mut service);
+        let (id, session) = service.usb_request().unwrap();
+        let state = Mutex::new(service);
+        let mut attempts = 0;
+        let result = connect::<Script>(
+            &state,
+            &session,
+            || {
+                attempts += 1;
+                Err(Error::Denied)
+            },
+            |_| {
+                let mut service = state.lock().unwrap();
+                if disconnect {
+                    service.disconnect().unwrap();
+                    service.connect(id).unwrap();
+                } else {
+                    service.shutdown();
+                }
+            },
+        );
+
+        assert_eq!(attempts, 1);
+        assert_eq!(result, Err(Error::Cancelled));
+        let mut service = state.into_inner().unwrap();
+        service.usb_failed(&session, Error::Cancelled);
+        assert_eq!(service.usb_request().is_some(), disconnect);
+    }
+}
+
+#[test]
+fn removal_during_access_retry_returns_to_discovery() {
+    for replacement in [false, true] {
+        let (mut service, _changes) = service();
+        let mut catalog = Catalog::default();
+        catalog.refresh(vec![port("first")], &mut service);
+        let (id, session) = service.usb_request().unwrap();
+        let state = Mutex::new(service);
+        let mut errors = [Error::Denied, Error::Removed].into_iter();
+        let result = connect::<Script>(&state, &session, || Err(errors.next().unwrap()), |_| {});
+
+        assert_eq!(result, Err(Error::Removed));
+        let mut service = state.into_inner().unwrap();
+        service.usb_failed(&session, Error::Removed);
+        let ports = replacement
+            .then(|| port("replacement"))
+            .into_iter()
+            .collect();
+        catalog.refresh(ports, &mut service);
+        assert!(service.usb_issue.is_none());
+        assert!(!service.usb_current(&session));
+        if replacement {
+            assert_ne!(service.usb_request().unwrap().0, id);
+        } else {
+            assert!(service.usb_request().is_none());
+        }
+    }
+}

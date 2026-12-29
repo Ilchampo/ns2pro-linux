@@ -28,7 +28,12 @@ layout, commands and behavior with games still need hardware verification.
   at startup. It checks the USB parent, HID bus identity and HID interface
   zero. It automatically tries one newly attached controller. Replugging
   creates a fresh handle even if Linux reuses the device node.
-- It opens hidraw read-only and checks the same HID instance's evdev nodes
+- If the read-only hidraw open is denied, the worker retries up to four
+  times at 250 ms intervals while the desktop seat permissions settle.
+  Disconnect or device replacement ends that attempt. Persistent denial
+  reports `HidrawDenied` until a manual retry or replug. Configuration,
+  streaming and virtual output failures do not trigger this retry.
+- Once hidraw opens, the worker checks the same HID instance's evdev nodes
   for a USB gamepad with face buttons, shoulders, triggers, sticks, D-pad and
   readable key and axis state. It waits 200 ms for a valid HID report before
   attempting configuration. A controller already streaming input needs no
@@ -284,7 +289,7 @@ The output slot prefers native gamepad input. A live backend must confirm
 that the selected controller is connected and lacks usable native input
 before the daemon creates a [uinput](https://docs.kernel.org/input/uinput.html)
 fallback. An unknown result, native takeover or disconnection releases the
-slot. USB access failures stop the attempt to avoid duplicate input.
+slot. A failed native USB probe stops the attempt to avoid duplicate input.
 
 The GTK tester keeps the physical Nintendo labels. The virtual gamepad
 uses [Linux button positions](https://docs.kernel.org/input/gamepad.html).

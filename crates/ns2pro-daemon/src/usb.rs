@@ -18,6 +18,7 @@ use ns2pro_core::{Report, Session};
 use ns2pro_dbus::{Device, Transport, UsbIssue};
 
 const SCAN: Duration = Duration::from_millis(250);
+const HID_RETRIES: usize = 4;
 const PROBE: Duration = Duration::from_millis(200);
 const TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -252,11 +253,41 @@ pub fn watch(state: Arc<Mutex<Playback>>) {
             .iter()
             .find(|(key, _)| *key == id)
             .ok_or(Error::Removed)
-            .and_then(|(_, port)| linux::Reader::open(port))
-            .and_then(|reader| serve(reader, &state, &session));
+            .and_then(|(_, port)| {
+                connect(
+                    &state,
+                    &session,
+                    || linux::Reader::open(port),
+                    thread::sleep,
+                )
+            });
 
         if let Err(error) = result {
             state.lock().unwrap().usb_failed(&session, error);
+        }
+    }
+}
+
+fn connect<I: Input>(
+    state: &Mutex<Playback>,
+    session: &Session,
+    mut open: impl FnMut() -> Result<I>,
+    mut wait: impl FnMut(Duration),
+) -> Result<()> {
+    // Discovery can precede the active seat's hidraw ACL. Keep the original
+    // session pending, and never replay configuration or a live stream.
+    let mut retries = HID_RETRIES;
+    loop {
+        if !state.lock().unwrap().usb_current(session) {
+            return Err(Error::Cancelled);
+        }
+
+        match open() {
+            Err(Error::Denied) if retries > 0 => {
+                retries -= 1;
+                wait(SCAN);
+            }
+            result => return serve(result?, state, session),
         }
     }
 }
